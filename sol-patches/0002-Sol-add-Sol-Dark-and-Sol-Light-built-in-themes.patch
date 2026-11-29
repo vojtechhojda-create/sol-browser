@@ -1,0 +1,243 @@
+From 0c4fde195d9a9541aa0909dc053e09ef110ae7ff Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Thu, 26 Nov 2026 20:01:05 +0000
+Subject: [PATCH 2/3] Sol: add Sol Dark and Sol Light built-in themes
+
+---
+ browser/themes/BuiltInThemeConfig.sys.mjs     | 14 +++++
+ browser/themes/addons/jar.mn                  |  8 +++
+ browser/themes/addons/sol-dark/icon.svg       |  4 ++
+ browser/themes/addons/sol-dark/manifest.json  | 62 +++++++++++++++++++
+ browser/themes/addons/sol-dark/preview.svg    |  4 ++
+ browser/themes/addons/sol-light/icon.svg      |  4 ++
+ browser/themes/addons/sol-light/manifest.json | 62 +++++++++++++++++++
+ browser/themes/addons/sol-light/preview.svg   |  4 ++
+ 8 files changed, 162 insertions(+)
+ create mode 100644 browser/themes/addons/sol-dark/icon.svg
+ create mode 100644 browser/themes/addons/sol-dark/manifest.json
+ create mode 100644 browser/themes/addons/sol-dark/preview.svg
+ create mode 100644 browser/themes/addons/sol-light/icon.svg
+ create mode 100644 browser/themes/addons/sol-light/manifest.json
+ create mode 100644 browser/themes/addons/sol-light/preview.svg
+
+diff --git a/browser/themes/BuiltInThemeConfig.sys.mjs b/browser/themes/BuiltInThemeConfig.sys.mjs
+index efe786548..43e500a33 100644
+--- a/browser/themes/BuiltInThemeConfig.sys.mjs
++++ b/browser/themes/BuiltInThemeConfig.sys.mjs
+@@ -46,4 +46,18 @@ export const BuiltInThemeConfig = new Map([
+       path: "resource://builtin-themes/alpenglow/",
+     },
+   ],
++  [
++    "sol-dark@sol-browser",
++    {
++      version: "1.0.0",
++      path: "resource://builtin-themes/sol-dark/",
++    },
++  ],
++  [
++    "sol-light@sol-browser",
++    {
++      version: "1.0.0",
++      path: "resource://builtin-themes/sol-light/",
++    },
++  ],
+ ]);
+diff --git a/browser/themes/addons/jar.mn b/browser/themes/addons/jar.mn
+index 83a321f3e..4183cb4d4 100644
+--- a/browser/themes/addons/jar.mn
++++ b/browser/themes/addons/jar.mn
+@@ -16,6 +16,14 @@ browser.jar:
+   content/builtin-themes/light/icon.svg            (light/icon.svg)
+   content/builtin-themes/light/manifest.json       (light/manifest.json)
+ 
++  content/builtin-themes/sol-dark/preview.svg         (sol-dark/preview.svg)
++  content/builtin-themes/sol-dark/icon.svg            (sol-dark/icon.svg)
++  content/builtin-themes/sol-dark/manifest.json       (sol-dark/manifest.json)
++
++  content/builtin-themes/sol-light/preview.svg         (sol-light/preview.svg)
++  content/builtin-themes/sol-light/icon.svg            (sol-light/icon.svg)
++  content/builtin-themes/sol-light/manifest.json       (sol-light/manifest.json)
++
+   content/builtin-themes/aiwindow/manifest.json       (aiwindow/manifest.json)
+   content/builtin-themes/aiwindow/aiwindow-theme.css  (aiwindow/aiwindow-theme.css)
+ 
+diff --git a/browser/themes/addons/sol-dark/icon.svg b/browser/themes/addons/sol-dark/icon.svg
+new file mode 100644
+index 000000000..20f098814
+--- /dev/null
++++ b/browser/themes/addons/sol-dark/icon.svg
+@@ -0,0 +1,4 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 1024 1024"><rect width="1024" height="1024" rx="229" fill="#171310"/><path d="M 801.8 434.4 A 300 300 0 1 1 589.6 222.2" fill="none" stroke="#FF8A3D" stroke-width="112" stroke-linecap="round"/><circle cx="512" cy="512" r="138" fill="#F5F7FA"/><circle cx="724" cy="300" r="48" fill="#FFC94A"/></svg>
+diff --git a/browser/themes/addons/sol-dark/manifest.json b/browser/themes/addons/sol-dark/manifest.json
+new file mode 100644
+index 000000000..791525883
+--- /dev/null
++++ b/browser/themes/addons/sol-dark/manifest.json
+@@ -0,0 +1,62 @@
++{
++  "manifest_version": 2,
++  "browser_specific_settings": {
++    "gecko": {
++      "id": "sol-dark@sol-browser"
++    }
++  },
++  "name": "Sol Dark",
++  "description": "Calm dark theme with the Sol orange accent.",
++  "author": "Sol",
++  "version": "1.0.0",
++  "icons": {
++    "32": "icon.svg"
++  },
++  "theme": {
++    "colors": {
++      "frame": "#110E0B",
++      "frame_inactive": "#110E0B",
++      "toolbar": "#171310",
++      "toolbar_text": "#F5F7FA",
++      "toolbar_top_separator": "transparent",
++      "toolbar_bottom_separator": "#3A3028",
++      "toolbar_vertical_separator": "#3A3028",
++      "bookmark_text": "#F5F7FA",
++      "icons": "#A89B8E",
++      "icons_attention": "#FF8A3D",
++      "button_background_hover": "rgba(245, 247, 250, 0.08)",
++      "button_background_active": "rgba(245, 247, 250, 0.14)",
++      "toolbar_field": "#211B16",
++      "toolbar_field_text": "#F5F7FA",
++      "toolbar_field_border": "#3A3028",
++      "toolbar_field_focus": "#211B16",
++      "toolbar_field_text_focus": "#F5F7FA",
++      "toolbar_field_border_focus": "#FF8A3D",
++      "toolbar_field_highlight": "rgba(255, 138, 61, 0.32)",
++      "toolbar_field_highlight_text": "#F5F7FA",
++      "tab_selected": "#2A231D",
++      "tab_text": "#F5F7FA",
++      "tab_background_text": "#A89B8E",
++      "tab_background_separator": "transparent",
++      "tab_line": "#FF8A3D",
++      "tab_loading": "#FF8A3D",
++      "popup": "#211B16",
++      "popup_text": "#F5F7FA",
++      "popup_border": "#3A3028",
++      "popup_highlight": "#2A231D",
++      "popup_highlight_text": "#F5F7FA",
++      "sidebar": "#171310",
++      "sidebar_text": "#F5F7FA",
++      "sidebar_border": "#3A3028",
++      "sidebar_highlight": "#2A231D",
++      "sidebar_highlight_text": "#F5F7FA",
++      "ntp_background": "#171310",
++      "ntp_text": "#F5F7FA",
++      "ntp_card_background": "#211B16",
++      "focus_outline": "#FF8A3D"
++    },
++    "properties": {
++      "color_scheme": "dark"
++    }
++  }
++}
+diff --git a/browser/themes/addons/sol-dark/preview.svg b/browser/themes/addons/sol-dark/preview.svg
+new file mode 100644
+index 000000000..59f14939f
+--- /dev/null
++++ b/browser/themes/addons/sol-dark/preview.svg
+@@ -0,0 +1,4 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg width="680" height="92" viewBox="0 0 680 92" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="680" height="92" fill="#110E0B"/><rect x="28" y="5" width="166" height="34" rx="4" fill="#2A231D"/><rect x="51" y="20" width="121" height="4" rx="2" fill="#F5F7FA"/><rect x="221" y="20" width="121" height="4" rx="2" fill="#A89B8E"/><rect y="44" width="680" height="48" fill="#171310"/><rect x="28" y="53" width="624" height="30" rx="8" fill="#211B16" stroke="#3A3028"/><rect x="44" y="65" width="150" height="6" rx="3" fill="#A89B8E"/><circle cx="632" cy="68" r="5" fill="#FFC94A"/><rect x="28" y="38" width="166" height="2" fill="#FF8A3D"/></svg>
+diff --git a/browser/themes/addons/sol-light/icon.svg b/browser/themes/addons/sol-light/icon.svg
+new file mode 100644
+index 000000000..8c9b3610f
+--- /dev/null
++++ b/browser/themes/addons/sol-light/icon.svg
+@@ -0,0 +1,4 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 1024 1024"><rect width="1024" height="1024" rx="229" fill="#F1EAE2"/><path d="M 801.8 434.4 A 300 300 0 1 1 589.6 222.2" fill="none" stroke="#FF8A3D" stroke-width="112" stroke-linecap="round"/><circle cx="512" cy="512" r="138" fill="#171310"/><circle cx="724" cy="300" r="48" fill="#171310"/></svg>
+diff --git a/browser/themes/addons/sol-light/manifest.json b/browser/themes/addons/sol-light/manifest.json
+new file mode 100644
+index 000000000..7056d1a19
+--- /dev/null
++++ b/browser/themes/addons/sol-light/manifest.json
+@@ -0,0 +1,62 @@
++{
++  "manifest_version": 2,
++  "browser_specific_settings": {
++    "gecko": {
++      "id": "sol-light@sol-browser"
++    }
++  },
++  "name": "Sol Light",
++  "description": "Calm light theme with the Sol orange accent.",
++  "author": "Sol",
++  "version": "1.0.0",
++  "icons": {
++    "32": "icon.svg"
++  },
++  "theme": {
++    "colors": {
++      "frame": "#F1EAE2",
++      "frame_inactive": "#F1EAE2",
++      "toolbar": "#FBF7F2",
++      "toolbar_text": "#171310",
++      "toolbar_top_separator": "transparent",
++      "toolbar_bottom_separator": "#DDD2C5",
++      "toolbar_vertical_separator": "#DDD2C5",
++      "bookmark_text": "#171310",
++      "icons": "#7A6D61",
++      "icons_attention": "#E8691A",
++      "button_background_hover": "rgba(23, 19, 16, 0.07)",
++      "button_background_active": "rgba(23, 19, 16, 0.12)",
++      "toolbar_field": "#F1EAE2",
++      "toolbar_field_text": "#171310",
++      "toolbar_field_border": "#DDD2C5",
++      "toolbar_field_focus": "#F1EAE2",
++      "toolbar_field_text_focus": "#171310",
++      "toolbar_field_border_focus": "#E8691A",
++      "toolbar_field_highlight": "rgba(232, 105, 26, 0.28)",
++      "toolbar_field_highlight_text": "#171310",
++      "tab_selected": "#FBF7F2",
++      "tab_text": "#171310",
++      "tab_background_text": "#7A6D61",
++      "tab_background_separator": "transparent",
++      "tab_line": "#E8691A",
++      "tab_loading": "#E8691A",
++      "popup": "#F1EAE2",
++      "popup_text": "#171310",
++      "popup_border": "#DDD2C5",
++      "popup_highlight": "#E8DFD4",
++      "popup_highlight_text": "#171310",
++      "sidebar": "#FBF7F2",
++      "sidebar_text": "#171310",
++      "sidebar_border": "#DDD2C5",
++      "sidebar_highlight": "#E8DFD4",
++      "sidebar_highlight_text": "#171310",
++      "ntp_background": "#FBF7F2",
++      "ntp_text": "#171310",
++      "ntp_card_background": "#F1EAE2",
++      "focus_outline": "#E8691A"
++    },
++    "properties": {
++      "color_scheme": "light"
++    }
++  }
++}
+diff --git a/browser/themes/addons/sol-light/preview.svg b/browser/themes/addons/sol-light/preview.svg
+new file mode 100644
+index 000000000..b29c07df4
+--- /dev/null
++++ b/browser/themes/addons/sol-light/preview.svg
+@@ -0,0 +1,4 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg width="680" height="92" viewBox="0 0 680 92" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="680" height="92" fill="#F1EAE2"/><rect x="28" y="5" width="166" height="34" rx="4" fill="#FBF7F2"/><rect x="51" y="20" width="121" height="4" rx="2" fill="#171310"/><rect x="221" y="20" width="121" height="4" rx="2" fill="#7A6D61"/><rect y="44" width="680" height="48" fill="#FBF7F2"/><rect x="28" y="53" width="624" height="30" rx="8" fill="#F1EAE2" stroke="#DDD2C5"/><rect x="44" y="65" width="150" height="6" rx="3" fill="#7A6D61"/><circle cx="632" cy="68" r="5" fill="#E0A100"/><rect x="28" y="38" width="166" height="2" fill="#E8691A"/></svg>
+-- 
+2.43.0
+

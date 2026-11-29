@@ -1,0 +1,321 @@
+From db390b62a180624295393d7e91f8a4b5f2997299 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Sat, 28 Nov 2026 07:04:34 +0000
+Subject: [PATCH 1/3] Sol: add about:sol welcome page (animated SVG), shown on
+ first run
+
+---
+ browser/branding/sol/pref/firefox-branding.js |   3 +-
+ browser/components/about/AboutRedirector.cpp  |   2 +
+ browser/components/about/components.conf      |   1 +
+ browser/components/moz.build                  |   1 +
+ browser/components/sol/jar.mn                 |   7 +
+ browser/components/sol/moz.build              |   9 +
+ browser/components/sol/sol.css                | 169 ++++++++++++++++++
+ browser/components/sol/sol.html               |  37 ++++
+ 8 files changed, 228 insertions(+), 1 deletion(-)
+ create mode 100644 browser/components/sol/jar.mn
+ create mode 100644 browser/components/sol/moz.build
+ create mode 100644 browser/components/sol/sol.css
+ create mode 100644 browser/components/sol/sol.html
+
+diff --git a/browser/branding/sol/pref/firefox-branding.js b/browser/branding/sol/pref/firefox-branding.js
+index 529e52762..40d37934f 100644
+--- a/browser/branding/sol/pref/firefox-branding.js
++++ b/browser/branding/sol/pref/firefox-branding.js
+@@ -5,7 +5,8 @@
+ // This file contains branding-specific prefs.
+ 
+ pref("startup.homepage_override_url", "");
+-pref("startup.homepage_welcome_url", "");
++// Shown on the first run of a new profile.
++pref("startup.homepage_welcome_url", "about:sol");
+ pref("startup.homepage_welcome_url.additional", "");
+ // The time interval between checks for a new version (in seconds)
+ pref("app.update.interval", 86400); // 24 hours
+diff --git a/browser/components/about/AboutRedirector.cpp b/browser/components/about/AboutRedirector.cpp
+index 48bbf4038..9ce881175 100644
+--- a/browser/components/about/AboutRedirector.cpp
++++ b/browser/components/about/AboutRedirector.cpp
+@@ -99,6 +99,8 @@ static const RedirEntry kRedirMap[] = {
+     {"robots", "chrome://browser/content/aboutRobots.xhtml",
+      nsIAboutModule::URI_SAFE_FOR_UNTRUSTED_CONTENT |
+          nsIAboutModule::ALLOW_SCRIPT},
++    {"sol", "chrome://browser/content/sol/sol.html",
++     nsIAboutModule::URI_SAFE_FOR_UNTRUSTED_CONTENT},
+     {"sessionrestore", "chrome://browser/content/aboutSessionRestore.xhtml",
+      nsIAboutModule::ALLOW_SCRIPT | nsIAboutModule::HIDE_FROM_ABOUTABOUT |
+          nsIAboutModule::IS_SECURE_CHROME_UI},
+diff --git a/browser/components/about/components.conf b/browser/components/about/components.conf
+index 6d439f174..718b8a1cb 100644
+--- a/browser/components/about/components.conf
++++ b/browser/components/about/components.conf
+@@ -26,6 +26,7 @@ pages = [
+     'robots',
+     'sessionrestore',
+     'settings',
++    'sol',
+     'tabcrashed',
+     'unloads',
+     'welcome',
+diff --git a/browser/components/moz.build b/browser/components/moz.build
+index d1d769ab0..fae73936f 100644
+--- a/browser/components/moz.build
++++ b/browser/components/moz.build
+@@ -68,6 +68,7 @@ DIRS += [
+     "sessionstore",
+     "shell",
+     "sidebar",
++    "sol",
+     "syncedtabs",
+     "tabbrowser",
+     "tabnotes",
+diff --git a/browser/components/sol/jar.mn b/browser/components/sol/jar.mn
+new file mode 100644
+index 000000000..3b88b4cba
+--- /dev/null
++++ b/browser/components/sol/jar.mn
+@@ -0,0 +1,7 @@
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++browser.jar:
++    content/browser/sol/sol.html
++    content/browser/sol/sol.css
+diff --git a/browser/components/sol/moz.build b/browser/components/sol/moz.build
+new file mode 100644
+index 000000000..abe8cb875
+--- /dev/null
++++ b/browser/components/sol/moz.build
+@@ -0,0 +1,9 @@
++# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
++# vim: set filetype=python:
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++JAR_MANIFESTS += ["jar.mn"]
++
++FINAL_LIBRARY = "browsercomps"
+diff --git a/browser/components/sol/sol.css b/browser/components/sol/sol.css
+new file mode 100644
+index 000000000..40872a173
+--- /dev/null
++++ b/browser/components/sol/sol.css
+@@ -0,0 +1,169 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++:root {
++  color-scheme: light dark;
++  --bg: #fbf7f2;
++  --text: #171310;
++  --muted: #7a6d61;
++  --accent: #e8691a;
++  --gold: #e0a100;
++  --core: #171310;
++  --border: #ddd2c5;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root {
++    --bg: #171310;
++    --text: #f5f7fa;
++    --muted: #a89b8e;
++    --accent: #ff8a3d;
++    --gold: #ffc94a;
++    --core: #f5f7fa;
++    --border: #3a3028;
++  }
++}
++
++html,
++body {
++  height: 100%;
++  margin: 0;
++}
++
++body {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  background: var(--bg);
++  color: var(--text);
++  font: 15px/1.5 system-ui, "Segoe UI", sans-serif;
++}
++
++main {
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  max-width: 460px;
++  padding: 24px;
++  text-align: center;
++}
++
++.logo {
++  width: 168px;
++  height: 168px;
++}
++
++.ring {
++  fill: none;
++  stroke: var(--accent);
++  stroke-width: 112;
++  stroke-linecap: round;
++  stroke-dasharray: 1 1;
++  animation: draw 1.2s cubic-bezier(0.25, 0.8, 0.25, 1) 0.1s both;
++}
++
++.core {
++  fill: var(--core);
++  transform-box: fill-box;
++  transform-origin: center;
++  animation: pop 0.5s ease-out 0.9s both;
++}
++
++.dot {
++  fill: var(--gold);
++  transform-box: fill-box;
++  transform-origin: center;
++  animation: pop 0.45s ease-out 1.3s both;
++}
++
++.wordmark {
++  width: 120px;
++  height: auto;
++  margin-top: 20px;
++  animation: rise 0.7s ease-out 1.5s both;
++}
++
++.letter {
++  stroke: var(--text);
++}
++
++.letter-o {
++  stroke: var(--accent);
++}
++
++.tagline {
++  margin: 8px 0 0;
++  color: var(--muted);
++  font-size: 17px;
++  letter-spacing: 0.02em;
++  animation: rise 0.7s ease-out 1.8s both;
++}
++
++.tips {
++  margin: 36px 0 0;
++  padding: 16px 20px;
++  border: 1px solid var(--border);
++  border-radius: 8px;
++  color: var(--muted);
++  font-size: 13px;
++  text-align: start;
++  list-style: none;
++  animation: rise 0.7s ease-out 2.2s both;
++}
++
++.tips li + li {
++  margin-top: 8px;
++}
++
++.tips strong {
++  color: var(--text);
++  font-weight: 600;
++}
++
++@keyframes draw {
++  from {
++    stroke-dashoffset: 1;
++    opacity: 0;
++  }
++  5% {
++    opacity: 1;
++  }
++  to {
++    stroke-dashoffset: 0;
++    opacity: 1;
++  }
++}
++
++@keyframes pop {
++  from {
++    transform: scale(0);
++    opacity: 0;
++  }
++  to {
++    transform: scale(1);
++    opacity: 1;
++  }
++}
++
++@keyframes rise {
++  from {
++    transform: translateY(8px);
++    opacity: 0;
++  }
++  to {
++    transform: translateY(0);
++    opacity: 1;
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .ring,
++  .core,
++  .dot,
++  .wordmark,
++  .tagline,
++  .tips {
++    animation: none;
++  }
++}
+diff --git a/browser/components/sol/sol.html b/browser/components/sol/sol.html
+new file mode 100644
+index 000000000..47cc0f28a
+--- /dev/null
++++ b/browser/components/sol/sol.html
+@@ -0,0 +1,37 @@
++<!DOCTYPE html>
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<html lang="en">
++  <head>
++    <meta charset="utf-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1" />
++    <title>Sol</title>
++    <link rel="stylesheet" href="chrome://browser/content/sol/sol.css" />
++  </head>
++  <body>
++    <main>
++      <svg class="logo" viewBox="140 140 744 744" role="img" aria-label="Sol">
++        <path class="ring" pathLength="1" d="M 801.8 434.4 A 300 300 0 1 1 589.6 222.2" />
++        <circle class="core" cx="512" cy="512" r="138" />
++        <circle class="dot" cx="724" cy="300" r="48" />
++      </svg>
++
++      <svg class="wordmark" viewBox="620 150 395 220" role="img" aria-label="Sol">
++        <g fill="none" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
++          <path class="letter" d="M 712.6 195.5 A 41 41 0 1 0 679 260 A 41 41 0 1 1 645.4 324.5" />
++          <path class="letter-o" d="M 909.8 280 A 57 57 0 1 1 858 228.2" />
++          <line class="letter" x1="986" y1="178" x2="986" y2="342" />
++        </g>
++      </svg>
++
++      <p class="tagline">Light for the web.</p>
++
++      <ul class="tips">
++        <li><strong>Sol Tools</strong> are in the sidebar: QR codes, passwords, calculator, unit converter, notes and a timer.</li>
++        <li><strong>Sol Ad Block</strong> has a button in the toolbar. You can pause it for a single site.</li>
++        <li><strong>Themes:</strong> Sol Dark, Sol Light and the wave variants are in Add-ons and themes.</li>
++      </ul>
++    </main>
++  </body>
++</html>
+-- 
+2.43.0
+

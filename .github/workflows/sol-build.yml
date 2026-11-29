@@ -1,0 +1,162 @@
+name: Sol Windows build
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply_sol_patches:
+        description: "Apply Sol patches (false = build unmodified ESR first)"
+        type: boolean
+        default: false
+      upstream_tag:
+        description: "Upstream Firefox tag"
+        default: "FIREFOX_153_8_0esr_RELEASE"
+      rust_version:
+        description: "Pin Rust toolchain after bootstrap (empty = keep what bootstrap installs)"
+        type: string
+        default: "1.99.1"
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 355
+    env:
+      SRC: C:\s
+      MOZILLABUILD: C:\mozilla-build
+      CARGO_BUILD_JOBS: "1"
+
+    steps:
+      - name: Check out Sol patches only
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: sol-patches
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+
+      - name: Show runner resources
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_ComputerSystem | ForEach-Object { "RAM GB: " + [math]::Round($_.TotalPhysicalMemory/1GB,1) + ", logical CPUs: " + $_.NumberOfLogicalProcessors }
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
+
+      - name: Configure pagefile (avoid out-of-memory)
+        uses: al-cheb/configure-pagefile-action@v1.4
+        with:
+          minimum-size: 8GB
+          maximum-size: 12GB
+          disk-root: "D:"
+
+      - name: Install MozillaBuild
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri "https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe" -OutFile mb.exe
+          Start-Process -FilePath .\mb.exe -ArgumentList "/S" -Wait
+          if (-not (Test-Path C:\mozilla-build\start-shell.bat)) { throw "MozillaBuild did not install" }
+
+      - name: Fetch Firefox source (shallow)
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+          git clone --depth 1 --branch "${{ inputs.upstream_tag }}" https://github.com/mozilla-firefox/firefox.git $env:SRC
+          git -C $env:SRC rev-parse HEAD
+
+      - name: Apply Sol build fix 0000 (synchronization.lib + Rust 1.100 version compare)
+        shell: bash
+        working-directory: C:\s
+        run: |
+          set -euo pipefail
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          PATCH="$WS/sol-patches/0000-fix-crashhelper-synchronization-lib.patch"
+          TARGET="toolkit/crashreporter/crash_helper/moz.build"
+          [ -f "$PATCH" ] || { echo "Missing patch: $PATCH"; exit 1; }
+
+          git config user.name "Sol CI"
+          git config user.email "ci@localhost"
+
+          # 1) crashhelper.exe: add synchronization.lib
+          if grep -q '"synchronization"' "$TARGET"; then
+            echo "0000: synchronization already in crash_helper, skipping patch"
+          else
+            git apply --check --ignore-whitespace -C1 "$PATCH"
+            git apply --ignore-whitespace -C1 "$PATCH"
+          fi
+          grep -q '"synchronization"' "$TARGET"
+
+          # 2) Rust >= 1.100: string compare "1.100.0" >= "1.78.0" is False, so
+          #    synchronization.lib is silently skipped. Make the condition always true.
+          FILES=$(grep -rlF --include=moz.build 'CONFIG["RUSTC_VERSION"] >= "1.78.0"' toolkit security js || true)
+          for f in $FILES; do
+            sed -i 's/CONFIG\["RUSTC_VERSION"\] >= "1\.78\.0"/True/' "$f"
+            echo "0000: fixed version compare in $f"
+          done
+          if grep -rqF --include=moz.build 'CONFIG["RUSTC_VERSION"] >= "1.78.0"' toolkit security js; then
+            echo "ERROR: broken version compare still present"; exit 1
+          fi
+
+          # Commit so that 'git am' for 0001-0005 starts from a clean tree
+          git add -u
+          git commit -q -m "Sol 0000: link synchronization.lib (build fix)"
+
+          echo "--- result"
+          grep -n -B2 -A4 'synchronization' "$TARGET"
+
+      - name: Apply Sol patches
+        if: ${{ inputs.apply_sol_patches }}
+        shell: pwsh
+        run: |
+          git -C $env:SRC config user.name "Sol CI"
+          git -C $env:SRC config user.email "ci@localhost"
+          Get-ChildItem "$env:GITHUB_WORKSPACE\sol-patches\*.patch" |
+            Where-Object { $_.Name -notlike "0000-*" } |
+            Sort-Object Name |
+            ForEach-Object {
+              Write-Host "Applying $($_.Name)"
+              git -C $env:SRC am --3way $_.FullName
+              if ($LASTEXITCODE -ne 0) { throw "Patch failed: $($_.Name)" }
+            }
+
+      - name: Write mozconfig and build script
+        shell: pwsh
+        run: |
+          $branding = if ("${{ inputs.apply_sol_patches }}" -eq "true") { "ac_add_options --with-branding=browser/branding/sol`n" } else { "" }
+          $mozconfig = "ac_add_options --enable-application=browser`n" + $branding +
+            "ac_add_options --enable-optimize`nac_add_options --disable-debug`nac_add_options --disable-tests`n" +
+            "ac_add_options --disable-debug-symbols`nac_add_options --disable-lto`n" +
+            "mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-sol-opt`n" +
+            "mk_add_options MOZ_MAKE_FLAGS=-j2`n"
+          [IO.File]::WriteAllText("$env:SRC\mozconfig", $mozconfig.Replace("`r`n","`n"))
+          $script = @'
+          set -ex
+          cd /c/s
+          ./mach --no-interactive bootstrap --application-choice=browser
+          export PATH="$(cygpath -u "$USERPROFILE")/.cargo/bin:$PATH"
+          if [ -n "${RUST_PIN:-}" ]; then
+            rustup toolchain install "$RUST_PIN" --profile minimal --target x86_64-pc-windows-msvc
+            rustup default "$RUST_PIN"
+          fi
+          rustc --version
+          cargo --version
+          ./mach configure
+          ./mach build || { echo "build failed - retry 1 with -j1"; ./mach build -j1; } || { echo "build failed - retry 2 with -j1"; ./mach build -j1; }
+          ./mach package
+          '@
+          [IO.File]::WriteAllText("$env:SRC\ci-build.sh", $script.Replace("`r`n","`n"))
+          Get-Content "$env:SRC\mozconfig"
+
+      - name: Bootstrap, configure, build, package
+        shell: cmd
+        env:
+          RUST_PIN: ${{ inputs.rust_version }}
+        run: |
+          set MSYSTEM=MINGW64
+          set MSYS2_PATH_TYPE=inherit
+          C:\mozilla-build\msys2\usr\bin\bash.exe -l /c/s/ci-build.sh
+
+      - name: Upload package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sol-windows-package
+          path: C:\s\obj-sol-opt\dist\*.zip
+          if-no-files-found: warn

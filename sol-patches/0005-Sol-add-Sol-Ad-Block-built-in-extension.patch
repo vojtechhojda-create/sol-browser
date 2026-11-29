@@ -1,0 +1,1051 @@
+From ed79a18afc7ba89c5982e283b4d9fb1c190b73fc Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Fri, 27 Nov 2026 12:58:28 +0000
+Subject: [PATCH] Sol: add Sol Ad Block built-in extension (domain list,
+ whitelist, statistics)
+
+---
+ browser/extensions/moz.build                  |   1 +
+ .../sol-adblock/extension/background.js       | 167 ++++++++++++++++
+ .../extension/icons/sol-adblock.svg           |   7 +
+ .../sol-adblock/extension/lib/adblock-core.js | 119 ++++++++++++
+ .../sol-adblock/extension/lists/domains.txt   |  79 ++++++++
+ .../sol-adblock/extension/manifest.json       |  30 +++
+ .../sol-adblock/extension/options/options.css | 103 ++++++++++
+ .../extension/options/options.html            |  32 ++++
+ .../sol-adblock/extension/options/options.js  |  32 ++++
+ .../sol-adblock/extension/popup/popup.css     |  92 +++++++++
+ .../sol-adblock/extension/popup/popup.html    |  23 +++
+ .../sol-adblock/extension/popup/popup.js      |  38 ++++
+ browser/extensions/sol-adblock/jar.mn         |   6 +
+ browser/extensions/sol-adblock/moz.build      |   7 +
+ .../sol-adblock/tests/adblock-test.js         | 179 ++++++++++++++++++
+ 15 files changed, 915 insertions(+)
+ create mode 100644 browser/extensions/sol-adblock/extension/background.js
+ create mode 100644 browser/extensions/sol-adblock/extension/icons/sol-adblock.svg
+ create mode 100644 browser/extensions/sol-adblock/extension/lib/adblock-core.js
+ create mode 100644 browser/extensions/sol-adblock/extension/lists/domains.txt
+ create mode 100644 browser/extensions/sol-adblock/extension/manifest.json
+ create mode 100644 browser/extensions/sol-adblock/extension/options/options.css
+ create mode 100644 browser/extensions/sol-adblock/extension/options/options.html
+ create mode 100644 browser/extensions/sol-adblock/extension/options/options.js
+ create mode 100644 browser/extensions/sol-adblock/extension/popup/popup.css
+ create mode 100644 browser/extensions/sol-adblock/extension/popup/popup.html
+ create mode 100644 browser/extensions/sol-adblock/extension/popup/popup.js
+ create mode 100644 browser/extensions/sol-adblock/jar.mn
+ create mode 100644 browser/extensions/sol-adblock/moz.build
+ create mode 100644 browser/extensions/sol-adblock/tests/adblock-test.js
+
+diff --git a/browser/extensions/moz.build b/browser/extensions/moz.build
+index e71a28721..4cf9d6481 100644
+--- a/browser/extensions/moz.build
++++ b/browser/extensions/moz.build
+@@ -8,6 +8,7 @@ DIRS += [
+     "webcompat",
+     "pictureinpicture",
+     "search-detection",
++    "sol-adblock",
+     "sol-tools",
+     "newtab",
+ ]
+diff --git a/browser/extensions/sol-adblock/extension/background.js b/browser/extensions/sol-adblock/extension/background.js
+new file mode 100644
+index 000000000..74a8f50a0
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/background.js
+@@ -0,0 +1,167 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Sol Ad Block background page. Blocks sub-resource requests to listed
++ * advertising/tracking domains with a blocking webRequest listener. This does
++ * not touch Gecko's network stack or Enhanced Tracking Protection; it is a
++ * regular (built-in) extension.
++ *
++ * Stored settings: { enabled, whitelist: [site...], custom: [domain...] }.
++ * Stored stats:    { total, domains: { domain: count } }.
++ */
++"use strict";
++
++const SETTINGS_KEY = "adblock-settings";
++const STATS_KEY = "adblock-stats";
++const MAX_STAT_DOMAINS = 300;
++
++let settings = { enabled: true, whitelist: [], custom: [] };
++let stats = { total: 0, domains: {} };
++let defaultDomains = [];
++let matcher = SolAdblockCore.buildMatcher([]);
++let isReady = false;
++let saveTimer = 0;
++const tabHost = new Map();
++const tabCount = new Map();
++
++function rebuild() {
++  matcher = SolAdblockCore.buildMatcher([...defaultDomains, ...settings.custom]);
++}
++
++async function init() {
++  const [stored, text] = await Promise.all([
++    browser.storage.local.get([SETTINGS_KEY, STATS_KEY]),
++    fetch(browser.runtime.getURL("lists/domains.txt")).then(r => r.text()),
++  ]);
++  settings = { ...settings, ...stored[SETTINGS_KEY] };
++  stats = { ...stats, ...stored[STATS_KEY] };
++  defaultDomains = SolAdblockCore.parseList(text);
++  rebuild();
++  isReady = true;
++}
++const ready = init();
++
++function saveSettings() {
++  return browser.storage.local.set({ [SETTINGS_KEY]: settings });
++}
++
++function scheduleStatsSave() {
++  clearTimeout(saveTimer);
++  saveTimer = setTimeout(() => {
++    const entries = Object.entries(stats.domains).sort((a, b) => b[1] - a[1]).slice(0, MAX_STAT_DOMAINS);
++    stats.domains = Object.fromEntries(entries);
++    browser.storage.local.set({ [STATS_KEY]: stats });
++  }, 2000);
++}
++
++function updateBadge(tabId) {
++  const n = tabCount.get(tabId) || 0;
++  Promise.resolve(browser.browserAction.setBadgeText({ tabId, text: n ? String(n) : "" })).catch(() => {});
++}
++
++function handleRequest(details) {
++  if (details.tabId < 0) {
++    return {};
++  }
++  if (details.type === "main_frame") {
++    tabHost.set(details.tabId, SolAdblockCore.hostFromUrl(details.url));
++    tabCount.set(details.tabId, 0);
++    updateBadge(details.tabId);
++    return {};
++  }
++  const pageHost =
++    tabHost.get(details.tabId) || SolAdblockCore.hostFromUrl(details.documentUrl || details.originUrl || "");
++  const result = SolAdblockCore.decide({ url: details.url, type: details.type, pageHost }, settings, matcher);
++  if (!result.block) {
++    return {};
++  }
++  tabCount.set(details.tabId, (tabCount.get(details.tabId) || 0) + 1);
++  stats.total += 1;
++  stats.domains[result.domain] = (stats.domains[result.domain] || 0) + 1;
++  updateBadge(details.tabId);
++  scheduleStatsSave();
++  return { cancel: true };
++}
++
++browser.webRequest.onBeforeRequest.addListener(
++  details => (isReady ? handleRequest(details) : ready.then(() => handleRequest(details))),
++  { urls: ["http://*/*", "https://*/*"] },
++  ["blocking"]
++);
++
++browser.tabs.onRemoved.addListener(tabId => {
++  tabHost.delete(tabId);
++  tabCount.delete(tabId);
++});
++
++browser.browserAction.setBadgeBackgroundColor({ color: "#FF8A3D" });
++
++function snapshot(tabId, host) {
++  const site = SolAdblockCore.siteKey(host);
++  const top = Object.entries(stats.domains).sort((a, b) => b[1] - a[1]).slice(0, 10);
++  return {
++    enabled: settings.enabled,
++    whitelist: settings.whitelist,
++    custom: settings.custom,
++    defaultCount: defaultDomains.length,
++    total: stats.total,
++    tabBlocked: tabCount.get(tabId) || 0,
++    site,
++    siteWhitelisted: !!site && SolAdblockCore.isWhitelisted(site, settings.whitelist),
++    top,
++  };
++}
++
++function parseDomains(lines) {
++  const seen = new Set();
++  for (const line of lines) {
++    const d = SolAdblockCore.normalizeDomain(line);
++    if (d) {
++      seen.add(d);
++    }
++  }
++  return Array.from(seen);
++}
++
++browser.runtime.onMessage.addListener(message => {
++  if (!message || typeof message.type !== "string" || !message.type.startsWith("adblock:")) {
++    return undefined;
++  }
++  return (async () => {
++    await ready;
++    switch (message.type) {
++      case "adblock:get":
++        break;
++      case "adblock:setEnabled":
++        settings.enabled = !!message.enabled;
++        await saveSettings();
++        break;
++      case "adblock:toggleSite": {
++        const site = SolAdblockCore.siteKey(String(message.host || "").toLowerCase());
++        if (site) {
++          settings.whitelist = settings.whitelist.includes(site)
++            ? settings.whitelist.filter(s => s !== site)
++            : [...settings.whitelist, site];
++          await saveSettings();
++        }
++        break;
++      }
++      case "adblock:saveLists":
++        settings.custom = parseDomains(message.custom || []);
++        settings.whitelist = parseDomains(message.whitelist || []);
++        rebuild();
++        await saveSettings();
++        break;
++      case "adblock:resetStats":
++        stats = { total: 0, domains: {} };
++        tabCount.clear();
++        await browser.storage.local.set({ [STATS_KEY]: stats });
++        break;
++      default:
++        return undefined;
++    }
++    return snapshot(message.tabId, message.host);
++  })();
++});
+diff --git a/browser/extensions/sol-adblock/extension/icons/sol-adblock.svg b/browser/extensions/sol-adblock/extension/icons/sol-adblock.svg
+new file mode 100644
+index 000000000..402e7dff1
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/icons/sol-adblock.svg
+@@ -0,0 +1,7 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="context-fill #A89B8E" fill-opacity="context-fill-opacity">
++  <path d="M8 1.2 13.5 3v4.4c0 3.2-2.2 5.7-5.5 7.4-3.3-1.7-5.5-4.2-5.5-7.4V3L8 1.2Zm0 1.6L4 4.1v3.3c0 2.3 1.5 4.2 4 5.7 2.5-1.5 4-3.4 4-5.7V4.1L8 2.8Z"/>
++  <circle cx="8" cy="7.4" r="1.9"/>
++</svg>
+diff --git a/browser/extensions/sol-adblock/extension/lib/adblock-core.js b/browser/extensions/sol-adblock/extension/lib/adblock-core.js
+new file mode 100644
+index 000000000..db73aab9c
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/lib/adblock-core.js
+@@ -0,0 +1,119 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Sol Ad Block - pure matching logic (no browser APIs), unit-tested in Node.
++ *
++ * A request is blocked when its host is, or is a subdomain of, a listed
++ * domain - unless the page is whitelisted, the blocking is off, the request is
++ * the page itself, or the page belongs to the listed domain.
++ */
++"use strict";
++
++var SolAdblockCore = (function () {
++  const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
++
++  /** Normalizes one list entry to a bare lowercase domain, or null. */
++  function normalizeDomain(entry) {
++    let d = String(entry).trim().toLowerCase();
++    d = d.replace(/^\|\|/, "").replace(/\^.*$/, "").replace(/^https?:\/\//, "").replace(/[/:?#].*$/, "");
++    d = d.replace(/^www\./, "").replace(/\.$/, "");
++    return DOMAIN_RE.test(d) ? d : null;
++  }
++
++  /** Parses list text (one domain per line, # comments) into unique domains. */
++  function parseList(text) {
++    const seen = new Set();
++    for (const line of String(text).split(/\r?\n/)) {
++      const clean = line.replace(/#.*$/, "").trim();
++      if (!clean) {
++        continue;
++      }
++      const d = normalizeDomain(clean);
++      if (d) {
++        seen.add(d);
++      }
++    }
++    return Array.from(seen);
++  }
++
++  function hostFromUrl(url) {
++    try {
++      const u = new URL(url);
++      return u.protocol === "http:" || u.protocol === "https:" ? u.hostname.toLowerCase().replace(/\.$/, "") : null;
++    } catch (e) {
++      return null;
++    }
++  }
++
++  /** True when `host` equals `domain` or is a subdomain of it. */
++  function isSameOrSub(host, domain) {
++    return host === domain || host.endsWith("." + domain);
++  }
++
++  function buildMatcher(domains) {
++    const set = new Set(domains);
++    return {
++      size: set.size,
++      /** Returns the listed domain that covers `host`, or null. */
++      match(host) {
++        let h = host;
++        while (h) {
++          if (set.has(h)) {
++            return h;
++          }
++          const dot = h.indexOf(".");
++          if (dot === -1) {
++            return null;
++          }
++          h = h.slice(dot + 1);
++        }
++        return null;
++      },
++    };
++  }
++
++  function isWhitelisted(pageHost, whitelist) {
++    return !!pageHost && whitelist.some(w => isSameOrSub(pageHost, w));
++  }
++
++  /**
++   * @param {object} req       { url, type, pageHost }
++   * @param {object} settings  { enabled, whitelist }
++   * @param {object} matcher   from buildMatcher()
++   * @returns {{block: boolean, domain: string|null}}
++   */
++  function decide(req, settings, matcher) {
++    const none = { block: false, domain: null };
++    if (!settings.enabled || req.type === "main_frame") {
++      return none;
++    }
++    const host = hostFromUrl(req.url);
++    if (!host) {
++      return none;
++    }
++    const domain = matcher.match(host);
++    if (!domain) {
++      return none;
++    }
++    if (isWhitelisted(req.pageHost, settings.whitelist)) {
++      return none;
++    }
++    if (req.pageHost && isSameOrSub(req.pageHost, domain)) {
++      return none; // the page itself belongs to the listed domain
++    }
++    return { block: true, domain };
++  }
++
++  /** Site key used for the whitelist: host without a leading "www.". */
++  function siteKey(host) {
++    return host ? host.replace(/^www\./, "") : null;
++  }
++
++  return { normalizeDomain, parseList, hostFromUrl, buildMatcher, isWhitelisted, decide, siteKey };
++})();
++
++if (typeof module !== "undefined" && module.exports) {
++  module.exports = SolAdblockCore;
++}
+diff --git a/browser/extensions/sol-adblock/extension/lists/domains.txt b/browser/extensions/sol-adblock/extension/lists/domains.txt
+new file mode 100644
+index 000000000..f6d8125ce
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/lists/domains.txt
+@@ -0,0 +1,79 @@
++# Sol Ad Block - starter list of well-known advertising and tracking domains.
++# One domain per line; subdomains are blocked too. Lines starting with # are
++# comments. Hand-assembled and intentionally conservative: it avoids domains
++# that sites need to work (login, payments, CDNs). Add your own domains, or
++# whitelist a site, in the extension options.
++
++# Google advertising and analytics
++doubleclick.net
++googlesyndication.com
++googleadservices.com
++adservice.google.com
++google-analytics.com
++analytics.google.com
++2mdn.net
++
++# Exchanges, DSPs and ad networks
++adnxs.com
++adsrvr.org
++rubiconproject.com
++pubmatic.com
++openx.net
++casalemedia.com
++indexww.com
++criteo.com
++criteo.net
++smartadserver.com
++adform.net
++bidswitch.net
++sharethrough.com
++triplelift.com
++yieldmo.com
++sovrn.com
++lijit.com
++contextweb.com
++advertising.com
++adtechus.com
++adcolony.com
++applovin.com
++inmobi.com
++mopub.com
++amazon-adsystem.com
++adroll.com
++teads.tv
++zemanta.com
++adition.com
++33across.com
++
++# Native / content recommendation ads
++taboola.com
++outbrain.com
++revcontent.com
++mgid.com
++
++# Measurement, verification and tracking
++scorecardresearch.com
++quantserve.com
++quantcount.com
++moatads.com
++adsafeprotected.com
++chartbeat.net
++bluekai.com
++demdex.net
++krxd.net
++everesttech.net
++omtrdc.net
++rlcdn.com
++tapad.com
++agkn.com
++exelator.com
++hotjar.com
++bat.bing.com
++clarity.ms
++
++# Social advertising pixels (not the sites themselves)
++ads-twitter.com
++analytics.twitter.com
++ads.linkedin.com
++px.ads.linkedin.com
++analytics.tiktok.com
+diff --git a/browser/extensions/sol-adblock/extension/manifest.json b/browser/extensions/sol-adblock/extension/manifest.json
+new file mode 100644
+index 000000000..50d0e8fda
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/manifest.json
+@@ -0,0 +1,30 @@
++{
++  "manifest_version": 2,
++  "name": "Sol Ad Block",
++  "description": "Basic ad and tracker blocking with a domain list, a whitelist and statistics.",
++  "version": "1.0.0",
++  "browser_specific_settings": {
++    "gecko": {
++      "id": "sol-adblock@sol-browser",
++      "strict_min_version": "128.0"
++    }
++  },
++  "icons": {
++    "48": "icons/sol-adblock.svg"
++  },
++  "permissions": ["webRequest", "webRequestBlocking", "http://*/*", "https://*/*", "storage", "tabs"],
++  "background": {
++    "scripts": ["lib/adblock-core.js", "background.js"],
++    "persistent": true
++  },
++  "browser_action": {
++    "default_title": "Sol Ad Block",
++    "default_icon": "icons/sol-adblock.svg",
++    "default_popup": "popup/popup.html",
++    "browser_style": false
++  },
++  "options_ui": {
++    "page": "options/options.html",
++    "open_in_tab": true
++  }
++}
+diff --git a/browser/extensions/sol-adblock/extension/options/options.css b/browser/extensions/sol-adblock/extension/options/options.css
+new file mode 100644
+index 000000000..2b855e600
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/options/options.css
+@@ -0,0 +1,103 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++:root {
++  color-scheme: light dark;
++  --bg: #fbf7f2;
++  --surface: #f1eae2;
++  --border: #ddd2c5;
++  --text: #171310;
++  --muted: #7a6d61;
++  --accent: #e8691a;
++  --accent-text: #ffffff;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root {
++    --bg: #171310;
++    --surface: #211b16;
++    --border: #3a3028;
++    --text: #f5f7fa;
++    --muted: #a89b8e;
++    --accent: #ff8a3d;
++    --accent-text: #171310;
++  }
++}
++
++body {
++  margin: 0;
++  background: var(--bg);
++  color: var(--text);
++  font: 14px/1.5 system-ui, "Segoe UI", sans-serif;
++}
++
++main {
++  max-width: 640px;
++  margin: 0 auto;
++  padding: 24px 16px;
++}
++
++h1 {
++  font-size: 20px;
++}
++
++h2 {
++  margin: 24px 0 4px;
++  font-size: 15px;
++}
++
++.muted {
++  margin: 0 0 8px;
++  color: var(--muted);
++}
++
++textarea {
++  box-sizing: border-box;
++  width: 100%;
++  padding: 8px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  background: var(--surface);
++  color: var(--text);
++  font: 13px/1.4 ui-monospace, Consolas, monospace;
++}
++
++textarea:focus-visible,
++button:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 1px;
++}
++
++.actions {
++  display: flex;
++  align-items: center;
++  gap: 12px;
++  margin-top: 12px;
++}
++
++button.primary {
++  padding: 6px 14px;
++  border: 1px solid var(--accent);
++  border-radius: 6px;
++  background: var(--accent);
++  color: var(--accent-text);
++  font: inherit;
++  font-weight: 600;
++  cursor: pointer;
++}
++
++button.link {
++  padding: 0;
++  border: 0;
++  background: none;
++  color: var(--accent);
++  font: inherit;
++  text-decoration: underline;
++  cursor: pointer;
++}
++
++.top {
++  padding-inline-start: 20px;
++  font-variant-numeric: tabular-nums;
++}
+diff --git a/browser/extensions/sol-adblock/extension/options/options.html b/browser/extensions/sol-adblock/extension/options/options.html
+new file mode 100644
+index 000000000..478ed8c9c
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/options/options.html
+@@ -0,0 +1,32 @@
++<!DOCTYPE html>
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<html lang="en">
++  <head>
++    <meta charset="utf-8" />
++    <title>Sol Ad Block</title>
++    <link rel="stylesheet" href="options.css" />
++  </head>
++  <body>
++    <main>
++      <h1>Sol Ad Block</h1>
++      <p class="muted"><span id="default-count">0</span> domains are blocked by the built-in list. Subdomains are included.</p>
++
++      <h2>Extra domains to block</h2>
++      <p class="muted">One domain per line, for example <code>ads.example.com</code>.</p>
++      <textarea id="custom" rows="6" spellcheck="false" aria-label="Extra domains to block"></textarea>
++
++      <h2>Never block on these sites</h2>
++      <p class="muted">Blocking is paused on these sites and their subdomains.</p>
++      <textarea id="whitelist" rows="6" spellcheck="false" aria-label="Whitelisted sites"></textarea>
++
++      <div class="actions"><button type="button" id="save" class="primary">Save</button><span id="status" role="status" aria-live="polite"></span></div>
++
++      <h2>Statistics</h2>
++      <p>Blocked in total: <strong id="total">0</strong> <button type="button" id="reset" class="link">Reset</button></p>
++      <ol id="top" class="top"></ol>
++    </main>
++    <script src="options.js"></script>
++  </body>
++</html>
+diff --git a/browser/extensions/sol-adblock/extension/options/options.js b/browser/extensions/sol-adblock/extension/options/options.js
+new file mode 100644
+index 000000000..4cc8537a4
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/options/options.js
+@@ -0,0 +1,32 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++"use strict";
++
++(async function () {
++  const $ = id => document.getElementById(id);
++  const send = (type, extra) => browser.runtime.sendMessage({ type: "adblock:" + type, tabId: -1, ...extra });
++  const lines = id => $(id).value.split(/\r?\n/);
++
++  function render(s) {
++    $("default-count").textContent = s.defaultCount;
++    $("custom").value = s.custom.join("\n");
++    $("whitelist").value = s.whitelist.join("\n");
++    $("total").textContent = s.total;
++    const list = $("top");
++    list.textContent = "";
++    for (const [domain, count] of s.top) {
++      const li = document.createElement("li");
++      li.textContent = `${domain}: ${count}`;
++      list.appendChild(li);
++    }
++  }
++
++  $("save").addEventListener("click", async () => {
++    render(await send("saveLists", { custom: lines("custom"), whitelist: lines("whitelist") }));
++    $("status").textContent = "Saved. Invalid lines were removed.";
++  });
++  $("reset").addEventListener("click", async () => render(await send("resetStats")));
++  render(await send("get"));
++})();
+diff --git a/browser/extensions/sol-adblock/extension/popup/popup.css b/browser/extensions/sol-adblock/extension/popup/popup.css
+new file mode 100644
+index 000000000..7ac64eda2
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/popup/popup.css
+@@ -0,0 +1,92 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++:root {
++  color-scheme: light dark;
++  --bg: #fbf7f2;
++  --surface: #f1eae2;
++  --border: #ddd2c5;
++  --text: #171310;
++  --muted: #7a6d61;
++  --accent: #e8691a;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root {
++    --bg: #171310;
++    --surface: #211b16;
++    --border: #3a3028;
++    --text: #f5f7fa;
++    --muted: #a89b8e;
++    --accent: #ff8a3d;
++  }
++}
++
++body {
++  box-sizing: border-box;
++  width: 280px;
++  margin: 0;
++  padding: 12px;
++  background: var(--bg);
++  color: var(--text);
++  font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
++}
++
++h1 {
++  margin: 0 0 8px;
++  font-size: 15px;
++  font-weight: 600;
++}
++
++.choice {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  margin: 6px 0;
++}
++
++input[type="checkbox"] {
++  accent-color: var(--accent);
++}
++
++.hint {
++  margin: 2px 0 6px;
++  color: var(--muted);
++  font-size: 12px;
++}
++
++.stats {
++  display: grid;
++  grid-template-columns: 1fr auto;
++  gap: 4px 12px;
++  margin: 10px 0;
++  padding: 8px 10px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  background: var(--surface);
++}
++
++.stats dt {
++  color: var(--muted);
++}
++
++.stats dd {
++  margin: 0;
++  font-weight: 600;
++  font-variant-numeric: tabular-nums;
++}
++
++button.link {
++  padding: 0;
++  border: 0;
++  background: none;
++  color: var(--accent);
++  font: inherit;
++  text-decoration: underline;
++  cursor: pointer;
++}
++
++[hidden] {
++  display: none !important;
++}
+diff --git a/browser/extensions/sol-adblock/extension/popup/popup.html b/browser/extensions/sol-adblock/extension/popup/popup.html
+new file mode 100644
+index 000000000..04ff8b93a
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/popup/popup.html
+@@ -0,0 +1,23 @@
++<!DOCTYPE html>
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<html lang="en">
++  <head>
++    <meta charset="utf-8" />
++    <title>Sol Ad Block</title>
++    <link rel="stylesheet" href="popup.css" />
++  </head>
++  <body>
++    <h1>Sol Ad Block</h1>
++    <label class="choice"><input type="checkbox" id="enabled" /> Block ads and trackers</label>
++    <label class="choice"><input type="checkbox" id="pause-site" /> <span id="site-label">Pause on this site</span></label>
++    <p id="reload-hint" class="hint" hidden>Reload the page to apply.</p>
++    <dl class="stats">
++      <dt>Blocked on this page</dt><dd id="tab-count">0</dd>
++      <dt>Blocked in total</dt><dd id="total-count">0</dd>
++    </dl>
++    <button type="button" id="open-options" class="link">Lists and statistics…</button>
++    <script src="popup.js"></script>
++  </body>
++</html>
+diff --git a/browser/extensions/sol-adblock/extension/popup/popup.js b/browser/extensions/sol-adblock/extension/popup/popup.js
+new file mode 100644
+index 000000000..5f5b32042
+--- /dev/null
++++ b/browser/extensions/sol-adblock/extension/popup/popup.js
+@@ -0,0 +1,38 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++"use strict";
++
++(async function () {
++  const $ = id => document.getElementById(id);
++  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
++  const host = tab && tab.url ? (() => { try { const u = new URL(tab.url); return /^https?:$/.test(u.protocol) ? u.hostname : null; } catch (e) { return null; } })() : null;
++  const ctx = { tabId: tab ? tab.id : -1, host };
++
++  const send = (type, extra) => browser.runtime.sendMessage({ type: "adblock:" + type, ...ctx, ...extra });
++
++  function render(s) {
++    $("enabled").checked = s.enabled;
++    $("pause-site").checked = s.siteWhitelisted;
++    $("pause-site").disabled = !s.site || !s.enabled;
++    $("site-label").textContent = s.site ? `Pause on ${s.site}` : "Pause on this site";
++    $("tab-count").textContent = s.tabBlocked;
++    $("total-count").textContent = s.total;
++  }
++
++  $("enabled").addEventListener("change", async () => {
++    render(await send("setEnabled", { enabled: $("enabled").checked }));
++    $("reload-hint").hidden = false;
++  });
++  $("pause-site").addEventListener("change", async () => {
++    render(await send("toggleSite"));
++    $("reload-hint").hidden = false;
++  });
++  $("open-options").addEventListener("click", () => {
++    browser.runtime.openOptionsPage();
++    window.close();
++  });
++
++  render(await send("get"));
++})();
+diff --git a/browser/extensions/sol-adblock/jar.mn b/browser/extensions/sol-adblock/jar.mn
+new file mode 100644
+index 000000000..71dbbc346
+--- /dev/null
++++ b/browser/extensions/sol-adblock/jar.mn
+@@ -0,0 +1,6 @@
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++browser.jar:
++    builtin-addons/sol-adblock/ (extension/**)
+diff --git a/browser/extensions/sol-adblock/moz.build b/browser/extensions/sol-adblock/moz.build
+new file mode 100644
+index 000000000..d988c0ff9
+--- /dev/null
++++ b/browser/extensions/sol-adblock/moz.build
+@@ -0,0 +1,7 @@
++# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
++# vim: set filetype=python:
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++JAR_MANIFESTS += ["jar.mn"]
+diff --git a/browser/extensions/sol-adblock/tests/adblock-test.js b/browser/extensions/sol-adblock/tests/adblock-test.js
+new file mode 100644
+index 000000000..7e6cfa39e
+--- /dev/null
++++ b/browser/extensions/sol-adblock/tests/adblock-test.js
+@@ -0,0 +1,179 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++// Run with plain Node (no dependencies):
++//   node browser/extensions/sol-adblock/tests/adblock-test.js
++"use strict";
++
++const assert = require("assert");
++const fs = require("fs");
++const path = require("path");
++const vm = require("vm");
++
++const EXT = path.join(__dirname, "..", "extension");
++const Core = require(path.join(EXT, "lib", "adblock-core.js"));
++let count = 0;
++function test(name, fn) {
++  return Promise.resolve()
++    .then(fn)
++    .then(() => count++)
++    .catch(e => {
++      console.error("FAIL:", name, "-", e.message);
++      process.exitCode = 1;
++    });
++}
++
++(async () => {
++  // ---- core ----
++  await test("normalizeDomain", () => {
++    for (const [input, want] of [
++      ["Example.COM", "example.com"], ["www.example.com", "example.com"], ["https://ads.example.com/path?x=1", "ads.example.com"],
++      ["||tracker.net^", "tracker.net"], ["  spaced.org  ", "spaced.org"], ["example.com.", "example.com"],
++      ["localhost", null], ["not a domain", null], ["-bad.com", null], ["a..b.com", null], ["", null], ["1.2.3.4", null], ["foo.c", null],
++    ]) {
++      assert.strictEqual(Core.normalizeDomain(input), want, input);
++    }
++  });
++  await test("parseList", () => {
++    assert.deepStrictEqual(Core.parseList("# comment\nA.com\n\nb.com # trailing\r\na.com\nbad line\n||c.net^\n"), ["a.com", "b.com", "c.net"]);
++  });
++  await test("hostFromUrl", () => {
++    assert.strictEqual(Core.hostFromUrl("https://Ads.Example.com:8080/x"), "ads.example.com");
++    assert.strictEqual(Core.hostFromUrl("about:blank"), null);
++    assert.strictEqual(Core.hostFromUrl("moz-extension://abc/page.html"), null);
++    assert.strictEqual(Core.hostFromUrl("garbage"), null);
++  });
++  const matcher = Core.buildMatcher(["doubleclick.net", "ads.example.com"]);
++  await test("matcher", () => {
++    assert.strictEqual(matcher.match("doubleclick.net"), "doubleclick.net");
++    assert.strictEqual(matcher.match("stats.g.doubleclick.net"), "doubleclick.net");
++    assert.strictEqual(matcher.match("ads.example.com"), "ads.example.com");
++    assert.strictEqual(matcher.match("x.ads.example.com"), "ads.example.com");
++    assert.strictEqual(matcher.match("notdoubleclick.net"), null, "suffix without dot boundary");
++    assert.strictEqual(matcher.match("example.com"), null, "parent of a listed subdomain");
++    assert.strictEqual(matcher.match("net"), null);
++    assert.strictEqual(matcher.match(""), null);
++  });
++  const on = { enabled: true, whitelist: [] };
++  const dec = (url, type, pageHost, s = on) => Core.decide({ url, type, pageHost }, s, matcher);
++  await test("decide", () => {
++    assert.deepStrictEqual(dec("https://ad.doubleclick.net/x.js", "script", "news.example.org"), { block: true, domain: "doubleclick.net" });
++    assert.strictEqual(dec("https://ad.doubleclick.net/", "main_frame", null).block, false, "top-level navigation is never blocked");
++    assert.strictEqual(dec("https://cdn.example.org/x.js", "script", "news.example.org").block, false);
++    assert.strictEqual(dec("https://ad.doubleclick.net/x.js", "script", "news.example.org", { enabled: false, whitelist: [] }).block, false);
++    assert.strictEqual(dec("https://ad.doubleclick.net/x.js", "script", "news.example.org", { enabled: true, whitelist: ["example.org"] }).block, false, "whitelisted site");
++    assert.strictEqual(dec("https://ad.doubleclick.net/x.js", "script", "other.org", { enabled: true, whitelist: ["example.org"] }).block, true);
++    assert.strictEqual(dec("https://x.doubleclick.net/a.js", "script", "doubleclick.net").block, false, "page owns the domain");
++    assert.strictEqual(dec("ftp://ad.doubleclick.net/", "script", "a.org").block, false);
++    assert.strictEqual(dec("https://ad.doubleclick.net/x.js", "image", null).block, true, "unknown page host still blocks");
++  });
++  await test("whitelist boundaries", () => {
++    assert.strictEqual(Core.isWhitelisted("notexample.org", ["example.org"]), false);
++    assert.strictEqual(Core.isWhitelisted("a.example.org", ["example.org"]), true);
++    assert.strictEqual(Core.isWhitelisted(null, ["example.org"]), false);
++    assert.strictEqual(Core.siteKey("www.example.org"), "example.org");
++  });
++  await test("starter list is valid", () => {
++    const text = fs.readFileSync(path.join(EXT, "lists", "domains.txt"), "utf8");
++    const rawLines = text.split(/\r?\n/).map(l => l.replace(/#.*$/, "").trim()).filter(Boolean);
++    const parsed = Core.parseList(text);
++    assert.strictEqual(parsed.length, rawLines.length, "every non-comment line is a valid, unique domain");
++    for (const must of ["doubleclick.net", "googlesyndication.com", "taboola.com"]) {
++      assert.ok(parsed.includes(must), must);
++    }
++    for (const never of ["google.com", "facebook.com", "gstatic.com", "cloudfront.net", "github.com", "youtube.com", "paypal.com"]) {
++      assert.ok(!parsed.includes(never), "must not block " + never);
++    }
++  });
++
++  // ---- background script with a fake browser ----
++  const store = {};
++  const badges = {};
++  let requestListener = null;
++  let messageListener = null;
++  const timers = [];
++  const fakeBrowser = {
++    storage: {
++      local: {
++        async get(keys) { const out = {}; for (const k of [].concat(keys)) { if (k in store) { out[k] = JSON.parse(JSON.stringify(store[k])); } } return out; },
++        async set(o) { for (const k in o) { store[k] = JSON.parse(JSON.stringify(o[k])); } },
++      },
++    },
++    runtime: { getURL: p => "moz-extension://x/" + p, onMessage: { addListener: f => (messageListener = f) } },
++    webRequest: { onBeforeRequest: { addListener: (f, filter, extra) => { requestListener = f; assert.deepStrictEqual(Array.from(extra), ["blocking"]); } } },
++    tabs: { onRemoved: { addListener() {} } },
++    browserAction: { setBadgeText: async o => (badges[o.tabId] = o.text), setBadgeBackgroundColor() {} },
++  };
++  const ctx = vm.createContext({
++    browser: fakeBrowser, console, Promise, JSON, Math, URL, Object, Array, Set, Map, Date,
++    setTimeout: (f, ms) => { timers.push(f); return timers.length; }, clearTimeout() {},
++    fetch: async url => ({ text: async () => fs.readFileSync(path.join(EXT, url.replace("moz-extension://x/", "")), "utf8") }),
++  });
++  vm.runInContext(fs.readFileSync(path.join(EXT, "lib", "adblock-core.js"), "utf8") + "\n;this.SolAdblockCore=SolAdblockCore;", ctx);
++  vm.runInContext(fs.readFileSync(path.join(EXT, "background.js"), "utf8"), ctx);
++  // Results come from another vm realm; round-trip through JSON so deepStrictEqual works.
++  const plain = async v => JSON.parse(JSON.stringify(await v));
++  const req = (tabId, type, url, extra = {}) => plain(requestListener({ tabId, type, url, ...extra }));
++  const msg = (type, extra) => plain(messageListener({ type: "adblock:" + type, tabId: 1, host: "news.example.org", ...extra }));
++
++  await test("background: blocks only after list is loaded, counts per tab", async () => {
++    assert.deepStrictEqual(await req(1, "main_frame", "https://news.example.org/"), {});
++    assert.deepStrictEqual(await req(1, "script", "https://securepubads.g.doubleclick.net/x.js"), { cancel: true });
++    assert.deepStrictEqual(await req(1, "image", "https://static.example.org/logo.png"), {});
++    assert.deepStrictEqual(await req(1, "script", "https://cdn.taboola.com/a.js"), { cancel: true });
++    assert.deepStrictEqual(await req(-1, "script", "https://cdn.taboola.com/a.js"), {}, "background requests are ignored");
++    assert.strictEqual(badges[1], "2");
++    const s = await msg("get");
++    assert.strictEqual(s.tabBlocked, 2);
++    assert.strictEqual(s.total, 2);
++    assert.deepStrictEqual(s.top.map(t => t[0]).sort(), ["doubleclick.net", "taboola.com"]);
++    assert.ok(s.defaultCount >= 60);
++  });
++  await test("background: navigation resets the page counter", async () => {
++    await req(1, "main_frame", "https://other.org/");
++    assert.strictEqual(badges[1], "");
++    assert.strictEqual((await msg("get")).tabBlocked, 0);
++    assert.strictEqual((await msg("get")).total, 2);
++  });
++  await test("background: per-site pause", async () => {
++    await req(2, "main_frame", "https://www.shop.example.net/");
++    assert.deepStrictEqual(await req(2, "script", "https://cdn.taboola.com/a.js"), { cancel: true });
++    let s = await msg("toggleSite", { tabId: 2, host: "www.shop.example.net" });
++    assert.strictEqual(s.siteWhitelisted, true);
++    assert.deepStrictEqual(s.whitelist, ["shop.example.net"]);
++    assert.deepStrictEqual(await req(2, "script", "https://cdn.taboola.com/a.js"), {});
++    s = await msg("toggleSite", { tabId: 2, host: "shop.example.net" });
++    assert.strictEqual(s.siteWhitelisted, false);
++    assert.deepStrictEqual(await req(2, "script", "https://cdn.taboola.com/a.js"), { cancel: true });
++  });
++  await test("background: global switch", async () => {
++    await msg("setEnabled", { enabled: false });
++    assert.deepStrictEqual(await req(2, "script", "https://cdn.taboola.com/a.js"), {});
++    assert.strictEqual(store["adblock-settings"].enabled, false);
++    await msg("setEnabled", { enabled: true });
++    assert.deepStrictEqual(await req(2, "script", "https://cdn.taboola.com/a.js"), { cancel: true });
++  });
++  await test("background: custom domains and whitelist from options", async () => {
++    let s = await msg("saveLists", { custom: ["Tracker.Example.com", "junk line", "||ads.foo.net^"], whitelist: ["https://www.keep.org/"] });
++    assert.deepStrictEqual(s.custom, ["tracker.example.com", "ads.foo.net"]);
++    assert.deepStrictEqual(s.whitelist, ["keep.org"]);
++    await req(3, "main_frame", "https://site.org/");
++    assert.deepStrictEqual(await req(3, "image", "https://x.tracker.example.com/p.gif"), { cancel: true });
++    await req(3, "main_frame", "https://sub.keep.org/");
++    assert.deepStrictEqual(await req(3, "image", "https://x.tracker.example.com/p.gif"), {});
++  });
++  await test("background: stats persist (debounced) and reset", async () => {
++    timers.forEach(f => f());
++    assert.ok(store["adblock-stats"].total >= 5);
++    const s = await msg("resetStats");
++    assert.strictEqual(s.total, 0);
++    assert.strictEqual(store["adblock-stats"].total, 0);
++  });
++  await test("background: ignores foreign messages", () => {
++    assert.strictEqual(messageListener({ type: "pomodoro:get" }), undefined);
++    assert.strictEqual(messageListener(null), undefined);
++  });
++
++  console.log(process.exitCode ? "FAILED" : `OK - ${count} checks passed`);
++})();
+-- 
+2.43.0
+

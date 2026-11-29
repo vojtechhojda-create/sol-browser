@@ -1,0 +1,1247 @@
+From ed3b0d1247b612fa19e219a5481d3f6fb96d074f Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Fri, 27 Nov 2026 04:53:09 +0000
+Subject: [PATCH 3/3] Sol: add Sol Tools built-in extension (sidebar) with QR
+ code generator
+
+---
+ browser/extensions/moz.build                  |   1 +
+ .../sol-tools/extension/icons/sol-tools.svg   |   9 +
+ .../sol-tools/extension/lib/qr-render.js      | 116 +++++
+ .../extensions/sol-tools/extension/lib/qr.js  | 425 ++++++++++++++++++
+ .../sol-tools/extension/manifest.json         |  23 +
+ .../sol-tools/extension/sidebar/sidebar.css   | 214 +++++++++
+ .../sol-tools/extension/sidebar/sidebar.html  |  77 ++++
+ .../sol-tools/extension/sidebar/sidebar.js    | 129 ++++++
+ browser/extensions/sol-tools/jar.mn           |   6 +
+ browser/extensions/sol-tools/moz.build        |   7 +
+ .../sol-tools/tests/qr-fixtures.json          |  86 ++++
+ browser/extensions/sol-tools/tests/qr-test.js |  41 ++
+ 12 files changed, 1134 insertions(+)
+ create mode 100644 browser/extensions/sol-tools/extension/icons/sol-tools.svg
+ create mode 100644 browser/extensions/sol-tools/extension/lib/qr-render.js
+ create mode 100644 browser/extensions/sol-tools/extension/lib/qr.js
+ create mode 100644 browser/extensions/sol-tools/extension/manifest.json
+ create mode 100644 browser/extensions/sol-tools/extension/sidebar/sidebar.css
+ create mode 100644 browser/extensions/sol-tools/extension/sidebar/sidebar.html
+ create mode 100644 browser/extensions/sol-tools/extension/sidebar/sidebar.js
+ create mode 100644 browser/extensions/sol-tools/jar.mn
+ create mode 100644 browser/extensions/sol-tools/moz.build
+ create mode 100644 browser/extensions/sol-tools/tests/qr-fixtures.json
+ create mode 100644 browser/extensions/sol-tools/tests/qr-test.js
+
+diff --git a/browser/extensions/moz.build b/browser/extensions/moz.build
+index 780cf23b9..e71a28721 100644
+--- a/browser/extensions/moz.build
++++ b/browser/extensions/moz.build
+@@ -8,6 +8,7 @@ DIRS += [
+     "webcompat",
+     "pictureinpicture",
+     "search-detection",
++    "sol-tools",
+     "newtab",
+ ]
+ 
+diff --git a/browser/extensions/sol-tools/extension/icons/sol-tools.svg b/browser/extensions/sol-tools/extension/icons/sol-tools.svg
+new file mode 100644
+index 000000000..c2798e07a
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/icons/sol-tools.svg
+@@ -0,0 +1,9 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="context-fill #A89B8E" fill-opacity="context-fill-opacity">
++  <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5"/>
++  <rect x="9" y="1.5" width="5.5" height="5.5" rx="1.5"/>
++  <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5"/>
++  <circle cx="11.75" cy="11.75" r="2.75"/>
++</svg>
+diff --git a/browser/extensions/sol-tools/extension/lib/qr-render.js b/browser/extensions/sol-tools/extension/lib/qr-render.js
+new file mode 100644
+index 000000000..52d644671
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/lib/qr-render.js
+@@ -0,0 +1,116 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Draws a SolQR code to a canvas, optionally with the Sol mark on a plate in
++ * the bottom-right corner. Uses only basic Canvas 2D calls.
++ */
++"use strict";
++
++var SolQRRender = (function () {
++  const STYLES = {
++    light: { bg: "#FBF7F2", fg: "#171310", core: "#171310", dot: "#171310" },
++    dark: { bg: "#171310", fg: "#F5F7FA", core: "#F5F7FA", dot: "#FFC94A" },
++  };
++  const ORANGE = "#FF8A3D";
++
++  function roundedRect(ctx, x, y, w, h, r) {
++    ctx.beginPath();
++    ctx.moveTo(x + r, y);
++    ctx.arcTo(x + w, y, x + w, y + h, r);
++    ctx.arcTo(x + w, y + h, x, y + h, r);
++    ctx.arcTo(x, y + h, x, y, r);
++    ctx.arcTo(x, y, x + w, y, r);
++    ctx.closePath();
++  }
++
++  // The Sol mark (1024 spec): ring r=300 / width 112 with the gap at the
++  // top-right, core r=138, dot at (+212, -212) r=48. `size` is the ring's
++  // outer diameter (712 units).
++  function drawMark(ctx, cx, cy, size, colors) {
++    const k = size / 712;
++    ctx.save();
++    ctx.lineCap = "round";
++    ctx.lineWidth = 112 * k;
++    ctx.strokeStyle = ORANGE;
++    ctx.beginPath();
++    ctx.arc(cx, cy, 300 * k, (-15 * Math.PI) / 180, (285 * Math.PI) / 180, false);
++    ctx.stroke();
++    ctx.fillStyle = colors.core;
++    ctx.beginPath();
++    ctx.arc(cx, cy, 138 * k, 0, Math.PI * 2);
++    ctx.fill();
++    ctx.fillStyle = colors.dot;
++    ctx.beginPath();
++    ctx.arc(cx + 212 * k, cy - 212 * k, 48 * k, 0, Math.PI * 2);
++    ctx.fill();
++    ctx.restore();
++  }
++
++  /** Side of the logo plate in modules. */
++  function plateModules(size) {
++    return Math.min(8, Math.max(5, Math.round(size * 0.17)));
++  }
++
++  /**
++   * @param {HTMLCanvasElement} canvas  Resized to `pixels` x `pixels`.
++   * @param {object} qr                 Result of SolQR.encode().
++   * @param {object} [opts]
++   * @param {number} [opts.pixels=512]  Requested width and height. The canvas
++   *   is rounded down to a whole number of pixels per module (crisper, and
++   *   scanners read it more reliably).
++   * @param {number} [opts.quiet=4]     Quiet zone in modules.
++   * @param {"light"|"dark"} [opts.style="light"]
++   * @param {boolean} [opts.logo=true]
++   */
++  function render(canvas, qr, opts = {}) {
++    const pixels = opts.pixels || 512;
++    const quiet = opts.quiet === undefined ? 4 : opts.quiet;
++    const colors = STYLES[opts.style] || STYLES.light;
++    const total = qr.size + 2 * quiet;
++    const s = Math.max(1, Math.floor(pixels / total));
++    const side0 = s * total;
++    canvas.width = side0;
++    canvas.height = side0;
++    const ctx = canvas.getContext("2d");
++    ctx.fillStyle = colors.bg;
++    ctx.fillRect(0, 0, side0, side0);
++    ctx.fillStyle = colors.fg;
++    for (let y = 0; y < qr.size; y++) {
++      let x = 0;
++      while (x < qr.size) {
++        if (!qr.get(x, y)) {
++          x++;
++          continue;
++        }
++        let end = x;
++        while (end < qr.size && qr.get(end, y)) {
++          end++;
++        }
++        const x0 = Math.round((quiet + x) * s);
++        const x1 = Math.round((quiet + end) * s);
++        const y0 = Math.round((quiet + y) * s);
++        const y1 = Math.round((quiet + y + 1) * s);
++        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
++        x = end;
++      }
++    }
++    if (opts.logo !== false) {
++      const p = opts.plateModules || plateModules(qr.size);
++      const px = (quiet + qr.size - p) * s;
++      const side = p * s;
++      ctx.fillStyle = colors.bg;
++      roundedRect(ctx, px, px, side, side, Math.min(6, s));
++      ctx.fill();
++      drawMark(ctx, px + side / 2, px + side / 2, side * 0.78, colors);
++    }
++    return canvas;
++  }
++
++  return { render, drawMark, plateModules, STYLES };
++})();
++
++if (typeof module !== "undefined" && module.exports) {
++  module.exports = SolQRRender;
++}
+diff --git a/browser/extensions/sol-tools/extension/lib/qr.js b/browser/extensions/sol-tools/extension/lib/qr.js
+new file mode 100644
+index 000000000..70da43f20
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/lib/qr.js
+@@ -0,0 +1,425 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Sol Tools - QR Code encoder (ISO/IEC 18004, byte mode, versions 1-40).
++ * No dependencies. Text is encoded as UTF-8.
++ *
++ *   const qr = SolQR.encode("https://example.com", "H");
++ *   qr.size            // modules per side
++ *   qr.get(x, y)       // true when the module is dark
++ *
++ * The block/alignment tables below come from the QR specification
++ * (Annex D and Table 9); tests/qr-test.js cross-checks the output against a
++ * reference implementation.
++ */
++"use strict";
++
++var SolQR = (function () {
++  // Error correction levels: index into RS_BLOCKS and the format-bit value.
++  const ECL_INDEX = { L: 0, M: 1, Q: 2, H: 3 };
++  const FORMAT_BITS = [1, 0, 3, 2];
++
++  const RS_BLOCKS = [[null,[1,26,19],[1,44,34],[1,70,55],[1,100,80],[1,134,108],[2,86,68],[2,98,78],[2,121,97],[2,146,116],[2,86,68,2,87,69],[4,101,81],[2,116,92,2,117,93],[4,133,107],[3,145,115,1,146,116],[5,109,87,1,110,88],[5,122,98,1,123,99],[1,135,107,5,136,108],[5,150,120,1,151,121],[3,141,113,4,142,114],[3,135,107,5,136,108],[4,144,116,4,145,117],[2,139,111,7,140,112],[4,151,121,5,152,122],[6,147,117,4,148,118],[8,132,106,4,133,107],[10,142,114,2,143,115],[8,152,122,4,153,123],[3,147,117,10,148,118],[7,146,116,7,147,117],[5,145,115,10,146,116],[13,145,115,3,146,116],[17,145,115],[17,145,115,1,146,116],[13,145,115,6,146,116],[12,151,121,7,152,122],[6,151,121,14,152,122],[17,152,122,4,153,123],[4,152,122,18,153,123],[20,147,117,4,148,118],[19,148,118,6,149,119]],[null,[1,26,16],[1,44,28],[1,70,44],[2,50,32],[2,67,43],[4,43,27],[4,49,31],[2,60,38,2,61,39],[3,58,36,2,59,37],[4,69,43,1,70,44],[1,80,50,4,81,51],[6,58,36,2,59,37],[8,59,37,1,60,38],[4,64,40,5,65,41],[5,65,41,5,66,42],[7,73,45,3,74,46],[10,74,46,1,75,47],[9,69,43,4,70,44],[3,70,44,11,71,45],[3,67,41,13,68,42],[17,68,42],[17,74,46],[4,75,47,14,76,48],[6,73,45,14,74,46],[8,75,47,13,76,48],[19,74,46,4,75,47],[22,73,45,3,74,46],[3,73,45,23,74,46],[21,73,45,7,74,46],[19,75,47,10,76,48],[2,74,46,29,75,47],[10,74,46,23,75,47],[14,74,46,21,75,47],[14,74,46,23,75,47],[12,75,47,26,76,48],[6,75,47,34,76,48],[29,74,46,14,75,47],[13,74,46,32,75,47],[40,75,47,7,76,48],[18,75,47,31,76,48]],[null,[1,26,13],[1,44,22],[2,35,17],[2,50,24],[2,33,15,2,34,16],[4,43,19],[2,32,14,4,33,15],[4,40,18,2,41,19],[4,36,16,4,37,17],[6,43,19,2,44,20],[4,50,22,4,51,23],[4,46,20,6,47,21],[8,44,20,4,45,21],[11,36,16,5,37,17],[5,54,24,7,55,25],[15,43,19,2,44,20],[1,50,22,15,51,23],[17,50,22,1,51,23],[17,47,21,4,48,22],[15,54,24,5,55,25],[17,50,22,6,51,23],[7,54,24,16,55,25],[11,54,24,14,55,25],[11,54,24,16,55,25],[7,54,24,22,55,25],[28,50,22,6,51,23],[8,53,23,26,54,24],[4,54,24,31,55,25],[1,53,23,37,54,24],[15,54,24,25,55,25],[42,54,24,1,55,25],[10,54,24,35,55,25],[29,54,24,19,55,25],[44,54,24,7,55,25],[39,54,24,14,55,25],[46,54,24,10,55,25],[49,54,24,10,55,25],[48,54,24,14,55,25],[43,54,24,22,55,25],[34,54,24,34,55,25]],[null,[1,26,9],[1,44,16],[2,35,13],[4,25,9],[2,33,11,2,34,12],[4,43,15],[4,39,13,1,40,14],[4,40,14,2,41,15],[4,36,12,4,37,13],[6,43,15,2,44,16],[3,36,12,8,37,13],[7,42,14,4,43,15],[12,33,11,4,34,12],[11,36,12,5,37,13],[11,36,12,7,37,13],[3,45,15,13,46,16],[2,42,14,17,43,15],[2,42,14,19,43,15],[9,39,13,16,40,14],[15,43,15,10,44,16],[19,46,16,6,47,17],[34,37,13],[16,45,15,14,46,16],[30,46,16,2,47,17],[22,45,15,13,46,16],[33,46,16,4,47,17],[12,45,15,28,46,16],[11,45,15,31,46,16],[19,45,15,26,46,16],[23,45,15,25,46,16],[23,45,15,28,46,16],[19,45,15,35,46,16],[11,45,15,46,46,16],[59,46,16,1,47,17],[22,45,15,41,46,16],[2,45,15,64,46,16],[24,45,15,46,46,16],[42,45,15,32,46,16],[10,45,15,67,46,16],[20,45,15,61,46,16]]];
++const ALIGNMENT = [null,[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]];
++  // RS_BLOCKS[ecl][version] is a flat list of (blockCount, totalCodewords,
++  // dataCodewords) groups. ALIGNMENT[version] lists alignment pattern centers.
++
++  // ---- GF(256) / Reed-Solomon -------------------------------------------
++  const EXP = new Uint8Array(512);
++  const LOG = new Uint8Array(256);
++  (function initGalois() {
++    let x = 1;
++    for (let i = 0; i < 255; i++) {
++      EXP[i] = x;
++      LOG[x] = i;
++      x <<= 1;
++      if (x & 0x100) {
++        x ^= 0x11d;
++      }
++    }
++    for (let i = 255; i < 512; i++) {
++      EXP[i] = EXP[i - 255];
++    }
++  })();
++
++  function gfMul(a, b) {
++    return a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]];
++  }
++
++  const generatorCache = new Map();
++  function generator(degree) {
++    let g = generatorCache.get(degree);
++    if (g) {
++      return g;
++    }
++    g = [1];
++    for (let i = 0; i < degree; i++) {
++      const next = new Array(g.length + 1).fill(0);
++      for (let j = 0; j < g.length; j++) {
++        next[j] ^= g[j];
++        next[j + 1] ^= gfMul(g[j], EXP[i]);
++      }
++      g = next;
++    }
++    generatorCache.set(degree, g);
++    return g;
++  }
++
++  function remainder(data, gen) {
++    const degree = gen.length - 1;
++    const rem = new Array(degree).fill(0);
++    for (const byte of data) {
++      const factor = byte ^ rem.shift();
++      rem.push(0);
++      for (let i = 0; i < degree; i++) {
++        rem[i] ^= gfMul(gen[i + 1], factor);
++      }
++    }
++    return rem;
++  }
++
++  // ---- Capacity ----------------------------------------------------------
++  function dataCodewords(version, ecl) {
++    const groups = RS_BLOCKS[ecl][version];
++    let total = 0;
++    for (let i = 0; i < groups.length; i += 3) {
++      total += groups[i] * groups[i + 2];
++    }
++    return total;
++  }
++
++  function charCountBits(version) {
++    return version <= 9 ? 8 : 16;
++  }
++
++  function utf8(text) {
++    return Array.from(new TextEncoder().encode(text));
++  }
++
++  // ---- Bit stream ----------------------------------------------------------
++  function buildDataCodewords(bytes, version, ecl) {
++    const bits = [];
++    const put = (value, length) => {
++      for (let i = length - 1; i >= 0; i--) {
++        bits.push((value >>> i) & 1);
++      }
++    };
++    put(0b0100, 4); // byte mode
++    put(bytes.length, charCountBits(version));
++    for (const b of bytes) {
++      put(b, 8);
++    }
++    const capacityBits = dataCodewords(version, ecl) * 8;
++    put(0, Math.min(4, capacityBits - bits.length)); // terminator
++    while (bits.length % 8) {
++      bits.push(0);
++    }
++    const out = [];
++    for (let i = 0; i < bits.length; i += 8) {
++      let v = 0;
++      for (let j = 0; j < 8; j++) {
++        v = (v << 1) | bits[i + j];
++      }
++      out.push(v);
++    }
++    for (let pad = 0xec; out.length < capacityBits / 8; pad ^= 0xec ^ 0x11) {
++      out.push(pad);
++    }
++    return out;
++  }
++
++  function interleave(data, version, ecl) {
++    const groups = RS_BLOCKS[ecl][version];
++    const blocks = [];
++    let offset = 0;
++    for (let g = 0; g < groups.length; g += 3) {
++      const [count, total, dataLen] = [groups[g], groups[g + 1], groups[g + 2]];
++      const gen = generator(total - dataLen);
++      for (let i = 0; i < count; i++) {
++        const d = data.slice(offset, offset + dataLen);
++        offset += dataLen;
++        blocks.push({ d, ec: remainder(d, gen) });
++      }
++    }
++    const out = [];
++    const maxData = Math.max(...blocks.map(b => b.d.length));
++    for (let i = 0; i < maxData; i++) {
++      for (const b of blocks) {
++        if (i < b.d.length) {
++          out.push(b.d[i]);
++        }
++      }
++    }
++    const maxEc = Math.max(...blocks.map(b => b.ec.length));
++    for (let i = 0; i < maxEc; i++) {
++      for (const b of blocks) {
++        out.push(b.ec[i]);
++      }
++    }
++    return out;
++  }
++
++  // ---- Matrix --------------------------------------------------------------
++  const MASKS = [
++    (x, y) => (x + y) % 2 === 0,
++    (x, y) => y % 2 === 0,
++    (x, y) => x % 3 === 0,
++    (x, y) => (x + y) % 3 === 0,
++    (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0,
++    (x, y) => ((x * y) % 2) + ((x * y) % 3) === 0,
++    (x, y) => (((x * y) % 2) + ((x * y) % 3)) % 2 === 0,
++    (x, y) => (((x + y) % 2) + ((x * y) % 3)) % 2 === 0,
++  ];
++
++  class Matrix {
++    constructor(version) {
++      this.version = version;
++      this.size = version * 4 + 17;
++      this.cells = new Uint8Array(this.size * this.size);
++      this.fixed = new Uint8Array(this.size * this.size);
++    }
++
++    setFunction(x, y, dark) {
++      this.cells[y * this.size + x] = dark ? 1 : 0;
++      this.fixed[y * this.size + x] = 1;
++    }
++
++    drawFunctionPatterns() {
++      const size = this.size;
++      for (let i = 0; i < size; i++) {
++        this.setFunction(6, i, i % 2 === 0);
++        this.setFunction(i, 6, i % 2 === 0);
++      }
++      for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]]) {
++        for (let dy = -4; dy <= 4; dy++) {
++          for (let dx = -4; dx <= 4; dx++) {
++            const x = cx + dx;
++            const y = cy + dy;
++            if (x >= 0 && x < size && y >= 0 && y < size) {
++              const dist = Math.max(Math.abs(dx), Math.abs(dy));
++              this.setFunction(x, y, dist !== 2 && dist !== 4);
++            }
++          }
++        }
++      }
++      const pos = ALIGNMENT[this.version];
++      const last = pos.length - 1;
++      for (let i = 0; i < pos.length; i++) {
++        for (let j = 0; j < pos.length; j++) {
++          if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) {
++            continue; // would overlap a finder pattern
++          }
++          for (let dy = -2; dy <= 2; dy++) {
++            for (let dx = -2; dx <= 2; dx++) {
++              this.setFunction(pos[i] + dx, pos[j] + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
++            }
++          }
++        }
++      }
++      this.drawFormat(0); // reserves the format areas
++      this.drawVersion();
++    }
++
++    drawFormat(mask, ecl) {
++      const size = this.size;
++      const data = (FORMAT_BITS[this.ecl === undefined ? 0 : this.ecl] << 3) | mask;
++      let rem = data;
++      for (let i = 0; i < 10; i++) {
++        rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
++      }
++      const bits = ((data << 10) | rem) ^ 0x5412;
++      const bit = i => ((bits >>> i) & 1) !== 0;
++      for (let i = 0; i <= 5; i++) {
++        this.setFunction(8, i, bit(i));
++      }
++      this.setFunction(8, 7, bit(6));
++      this.setFunction(8, 8, bit(7));
++      this.setFunction(7, 8, bit(8));
++      for (let i = 9; i < 15; i++) {
++        this.setFunction(14 - i, 8, bit(i));
++      }
++      for (let i = 0; i < 8; i++) {
++        this.setFunction(size - 1 - i, 8, bit(i));
++      }
++      for (let i = 8; i < 15; i++) {
++        this.setFunction(8, size - 15 + i, bit(i));
++      }
++      this.setFunction(8, size - 8, true); // the always-dark module
++    }
++
++    drawVersion() {
++      if (this.version < 7) {
++        return;
++      }
++      let rem = this.version;
++      for (let i = 0; i < 12; i++) {
++        rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
++      }
++      const bits = (this.version << 12) | rem;
++      for (let i = 0; i < 18; i++) {
++        const dark = ((bits >>> i) & 1) !== 0;
++        const a = this.size - 11 + (i % 3);
++        const b = Math.floor(i / 3);
++        this.setFunction(a, b, dark);
++        this.setFunction(b, a, dark);
++      }
++    }
++
++    placeCodewords(codewords) {
++      const size = this.size;
++      const totalBits = codewords.length * 8;
++      let i = 0;
++      for (let right = size - 1; right >= 1; right -= 2) {
++        if (right === 6) {
++          right = 5;
++        }
++        for (let vert = 0; vert < size; vert++) {
++          for (let j = 0; j < 2; j++) {
++            const x = right - j;
++            const upward = ((right + 1) & 2) === 0;
++            const y = upward ? size - 1 - vert : vert;
++            if (!this.fixed[y * size + x] && i < totalBits) {
++              this.cells[y * size + x] = (codewords[i >>> 3] >>> (7 - (i & 7))) & 1;
++              i++;
++            }
++          }
++        }
++      }
++    }
++
++    applyMask(mask) {
++      const size = this.size;
++      for (let y = 0; y < size; y++) {
++        for (let x = 0; x < size; x++) {
++          if (!this.fixed[y * size + x] && MASKS[mask](x, y)) {
++            this.cells[y * size + x] ^= 1;
++          }
++        }
++      }
++    }
++
++    penalty() {
++      const size = this.size;
++      const c = this.cells;
++      let score = 0;
++      // N1: runs of 5 or more same-colored modules, rows and columns.
++      for (let a = 0; a < size; a++) {
++        for (const vertical of [false, true]) {
++          let run = 1;
++          for (let b = 1; b <= size; b++) {
++            const same = b < size &&
++              (vertical ? c[b * size + a] === c[(b - 1) * size + a] : c[a * size + b] === c[a * size + b - 1]);
++            if (same) {
++              run++;
++            } else {
++              if (run >= 5) {
++                score += run - 2;
++              }
++              run = 1;
++            }
++          }
++        }
++      }
++      // N2: 2x2 blocks of one color.
++      for (let y = 0; y < size - 1; y++) {
++        for (let x = 0; x < size - 1; x++) {
++          const v = c[y * size + x];
++          if (v === c[y * size + x + 1] && v === c[(y + 1) * size + x] && v === c[(y + 1) * size + x + 1]) {
++            score += 3;
++          }
++        }
++      }
++      // N3: finder-like 1:1:3:1:1 patterns with four light modules on a side.
++      const A = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
++      const B = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];
++      for (let a = 0; a < size; a++) {
++        for (const vertical of [false, true]) {
++          for (let b = 0; b + 11 <= size; b++) {
++            let matchA = true;
++            let matchB = true;
++            for (let k = 0; k < 11 && (matchA || matchB); k++) {
++              const v = vertical ? c[(b + k) * size + a] : c[a * size + b + k];
++              matchA = matchA && v === A[k];
++              matchB = matchB && v === B[k];
++            }
++            score += (matchA ? 40 : 0) + (matchB ? 40 : 0);
++          }
++        }
++      }
++      // N4: balance of dark and light modules.
++      let dark = 0;
++      for (let i = 0; i < c.length; i++) {
++        dark += c[i];
++      }
++      score += Math.floor(Math.abs(dark * 20 - c.length * 10) / c.length) * 10;
++      return score;
++    }
++  }
++
++  // ---- Public API ------------------------------------------------------------
++  /**
++   * @param {string} text
++   * @param {"L"|"M"|"Q"|"H"} level  Error correction level, default "M".
++   * @param {number} [forceMask]     0-7; mainly for tests.
++   * @param {number} [minVersion]    1-40; mainly for tests.
++   */
++  function encode(text, level = "M", forceMask, minVersion = 1) {
++    const ecl = ECL_INDEX[level];
++    if (ecl === undefined) {
++      throw new RangeError("Unknown error correction level: " + level);
++    }
++    const bytes = utf8(String(text));
++    let version = minVersion;
++    while (
++      version <= 40 &&
++      4 + charCountBits(version) + bytes.length * 8 > dataCodewords(version, ecl) * 8
++    ) {
++      version++;
++    }
++    if (version > 40) {
++      throw new RangeError("Text is too long for a QR code at level " + level);
++    }
++    const codewords = interleave(buildDataCodewords(bytes, version, ecl), version, ecl);
++
++    const m = new Matrix(version);
++    m.ecl = ecl;
++    m.drawFunctionPatterns();
++    m.placeCodewords(codewords);
++
++    let best = forceMask;
++    if (best === undefined) {
++      let bestScore = Infinity;
++      for (let mask = 0; mask < 8; mask++) {
++        m.applyMask(mask);
++        m.drawFormat(mask);
++        const score = m.penalty();
++        if (score < bestScore) {
++          bestScore = score;
++          best = mask;
++        }
++        m.applyMask(mask); // undo
++      }
++    }
++    m.applyMask(best);
++    m.drawFormat(best);
++
++    return {
++      version,
++      size: m.size,
++      level,
++      mask: best,
++      modules: m.cells,
++      get(x, y) {
++        return x >= 0 && y >= 0 && x < m.size && y < m.size && m.cells[y * m.size + x] === 1;
++      },
++    };
++  }
++
++  return { encode };
++})();
++
++if (typeof module !== "undefined" && module.exports) {
++  module.exports = SolQR;
++}
+diff --git a/browser/extensions/sol-tools/extension/manifest.json b/browser/extensions/sol-tools/extension/manifest.json
+new file mode 100644
+index 000000000..ec63c107a
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/manifest.json
+@@ -0,0 +1,23 @@
++{
++  "manifest_version": 2,
++  "name": "Sol Tools",
++  "description": "Small everyday tools in the sidebar: QR code generator and more.",
++  "version": "1.0.0",
++  "browser_specific_settings": {
++    "gecko": {
++      "id": "sol-tools@sol-browser",
++      "strict_min_version": "128.0"
++    }
++  },
++  "icons": {
++    "48": "icons/sol-tools.svg"
++  },
++  "permissions": ["clipboardWrite", "downloads", "tabs"],
++  "sidebar_action": {
++    "default_title": "Sol Tools",
++    "default_panel": "sidebar/sidebar.html",
++    "default_icon": "icons/sol-tools.svg",
++    "browser_style": false,
++    "open_at_install": false
++  }
++}
+diff --git a/browser/extensions/sol-tools/extension/sidebar/sidebar.css b/browser/extensions/sol-tools/extension/sidebar/sidebar.css
+new file mode 100644
+index 000000000..7d2beb9a7
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/sidebar/sidebar.css
+@@ -0,0 +1,214 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++:root {
++  color-scheme: light dark;
++  --bg: #fbf7f2;
++  --surface: #f1eae2;
++  --surface-2: #e8dfd4;
++  --border: #ddd2c5;
++  --text: #171310;
++  --muted: #7a6d61;
++  --accent: #e8691a;
++  --accent-text: #ffffff;
++  --radius: 6px;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root {
++    --bg: #171310;
++    --surface: #211b16;
++    --surface-2: #2a231d;
++    --border: #3a3028;
++    --text: #f5f7fa;
++    --muted: #a89b8e;
++    --accent: #ff8a3d;
++    --accent-text: #171310;
++  }
++}
++
++* {
++  box-sizing: border-box;
++}
++
++body {
++  margin: 0;
++  padding: 12px;
++  background: var(--bg);
++  color: var(--text);
++  font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
++}
++
++h1 {
++  margin: 0 0 10px;
++  font-size: 16px;
++  font-weight: 600;
++}
++
++h2 {
++  margin: 14px 0 8px;
++  font-size: 14px;
++  font-weight: 600;
++}
++
++.tools {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 4px;
++}
++
++.tool-tab {
++  padding: 4px 8px;
++  border: 1px solid var(--border);
++  border-radius: var(--radius);
++  background: var(--surface);
++  color: var(--text);
++  font: inherit;
++  cursor: pointer;
++}
++
++.tool-tab.active {
++  border-color: var(--accent);
++  background: var(--surface-2);
++}
++
++.tool-tab:disabled {
++  color: var(--muted);
++  cursor: default;
++}
++
++.soon {
++  margin-inline-start: 2px;
++  font-size: 10px;
++  text-transform: uppercase;
++  letter-spacing: 0.04em;
++}
++
++label {
++  display: block;
++  margin: 8px 0 3px;
++  color: var(--muted);
++}
++
++.choice {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  margin: 6px 12px 0 0;
++  color: var(--text);
++}
++
++textarea,
++select {
++  width: 100%;
++  padding: 6px 8px;
++  border: 1px solid var(--border);
++  border-radius: var(--radius);
++  background: var(--surface);
++  color: var(--text);
++  font: inherit;
++}
++
++textarea {
++  resize: vertical;
++  min-height: 60px;
++}
++
++textarea:focus-visible,
++select:focus-visible,
++button:focus-visible,
++input:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 1px;
++}
++
++.row {
++  display: flex;
++  gap: 8px;
++  margin: 0;
++  padding: 0;
++  border: 0;
++}
++
++.field {
++  flex: 1;
++  min-width: 0;
++}
++
++fieldset legend {
++  padding: 0;
++  margin-top: 8px;
++  color: var(--muted);
++}
++
++fieldset.row {
++  flex-wrap: wrap;
++  align-items: center;
++}
++
++fieldset.row legend {
++  width: 100%;
++}
++
++button {
++  padding: 6px 10px;
++  border: 1px solid var(--border);
++  border-radius: var(--radius);
++  background: var(--surface);
++  color: var(--text);
++  font: inherit;
++  cursor: pointer;
++}
++
++button:disabled {
++  opacity: 0.5;
++  cursor: default;
++}
++
++button.primary {
++  border-color: var(--accent);
++  background: var(--accent);
++  color: var(--accent-text);
++  font-weight: 600;
++}
++
++button.link {
++  margin-top: 4px;
++  padding: 0;
++  border: 0;
++  background: none;
++  color: var(--accent);
++  text-decoration: underline;
++}
++
++.preview {
++  display: flex;
++  justify-content: center;
++  margin: 12px 0;
++  padding: 10px;
++  border: 1px solid var(--border);
++  border-radius: var(--radius);
++  background: var(--surface);
++}
++
++#qr-canvas {
++  width: 100%;
++  max-width: 256px;
++  height: auto;
++  image-rendering: pixelated;
++}
++
++.actions {
++  margin-top: 4px;
++}
++
++.status {
++  min-height: 1.45em;
++  margin: 8px 0 0;
++  color: var(--muted);
++}
++
++.status.error {
++  color: var(--accent);
++}
+diff --git a/browser/extensions/sol-tools/extension/sidebar/sidebar.html b/browser/extensions/sol-tools/extension/sidebar/sidebar.html
+new file mode 100644
+index 000000000..38d2897ac
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/sidebar/sidebar.html
+@@ -0,0 +1,77 @@
++<!DOCTYPE html>
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<html lang="en">
++  <head>
++    <meta charset="utf-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1" />
++    <title>Sol Tools</title>
++    <link rel="stylesheet" href="sidebar.css" />
++  </head>
++  <body>
++    <header class="head">
++      <h1>Sol Tools</h1>
++    </header>
++
++    <nav class="tools" aria-label="Tools">
++      <button type="button" class="tool-tab active" data-tool="qr" aria-current="true">QR code</button>
++      <button type="button" class="tool-tab" disabled title="Coming soon">Passwords <span class="soon">Soon</span></button>
++      <button type="button" class="tool-tab" disabled title="Coming soon">Calculator <span class="soon">Soon</span></button>
++      <button type="button" class="tool-tab" disabled title="Coming soon">Units <span class="soon">Soon</span></button>
++      <button type="button" class="tool-tab" disabled title="Coming soon">Notes <span class="soon">Soon</span></button>
++      <button type="button" class="tool-tab" disabled title="Coming soon">Timer <span class="soon">Soon</span></button>
++    </nav>
++
++    <main>
++      <section id="tool-qr" class="tool" aria-labelledby="qr-title">
++        <h2 id="qr-title">QR code generator</h2>
++
++        <label for="qr-text">Text or URL</label>
++        <textarea id="qr-text" rows="3" spellcheck="false" placeholder="https://example.com"></textarea>
++        <button type="button" id="qr-use-page" class="link">Use current page address</button>
++
++        <div class="row">
++          <div class="field">
++            <label for="qr-level">Error correction</label>
++            <select id="qr-level">
++              <option value="L">Low (7 %)</option>
++              <option value="M">Medium (15 %)</option>
++              <option value="Q">Quartile (25 %)</option>
++              <option value="H" selected>High (30 %)</option>
++            </select>
++          </div>
++          <div class="field">
++            <label for="qr-size">PNG size</label>
++            <select id="qr-size">
++              <option value="256">256 px</option>
++              <option value="512" selected>512 px</option>
++              <option value="1024">1024 px</option>
++            </select>
++          </div>
++        </div>
++
++        <fieldset class="row">
++          <legend>Style</legend>
++          <label class="choice"><input type="radio" name="qr-style" value="light" checked /> Light</label>
++          <label class="choice"><input type="radio" name="qr-style" value="dark" /> Dark (inverted)</label>
++        </fieldset>
++        <label class="choice"><input type="checkbox" id="qr-logo" checked /> Sol logo in the bottom-right corner</label>
++
++        <div class="preview">
++          <canvas id="qr-canvas" width="256" height="256" aria-label="QR code preview" role="img"></canvas>
++        </div>
++
++        <div class="row actions">
++          <button type="button" id="qr-download" class="primary" disabled>Download PNG</button>
++          <button type="button" id="qr-copy" disabled>Copy image</button>
++        </div>
++        <p id="qr-status" class="status" role="status" aria-live="polite"></p>
++      </section>
++    </main>
++
++    <script src="../lib/qr.js"></script>
++    <script src="../lib/qr-render.js"></script>
++    <script src="sidebar.js"></script>
++  </body>
++</html>
+diff --git a/browser/extensions/sol-tools/extension/sidebar/sidebar.js b/browser/extensions/sol-tools/extension/sidebar/sidebar.js
+new file mode 100644
+index 000000000..838d458f8
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/sidebar/sidebar.js
+@@ -0,0 +1,129 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++"use strict";
++
++(function () {
++  const $ = id => document.getElementById(id);
++  const text = $("qr-text");
++  const level = $("qr-level");
++  const size = $("qr-size");
++  const logo = $("qr-logo");
++  const canvas = $("qr-canvas");
++  const download = $("qr-download");
++  const copy = $("qr-copy");
++  const status = $("qr-status");
++
++  let timer = 0;
++  let current = null; // last successfully encoded code
++
++  function setStatus(message, isError = false) {
++    status.textContent = message;
++    status.classList.toggle("error", isError);
++  }
++
++  function style() {
++    return document.querySelector('input[name="qr-style"]:checked').value;
++  }
++
++  function clearPreview() {
++    const ctx = canvas.getContext("2d");
++    ctx.clearRect(0, 0, canvas.width, canvas.height);
++    current = null;
++    download.disabled = true;
++    copy.disabled = true;
++  }
++
++  function update() {
++    const value = text.value;
++    if (!value) {
++      clearPreview();
++      setStatus("");
++      return;
++    }
++    try {
++      current = SolQR.encode(value, level.value);
++    } catch (e) {
++      clearPreview();
++      setStatus(e instanceof RangeError ? "This text is too long for a QR code." : "Could not create the code.", true);
++      return;
++    }
++    SolQRRender.render(canvas, current, {
++      pixels: parseInt(size.value, 10),
++      style: style(),
++      logo: logo.checked,
++    });
++    download.disabled = false;
++    copy.disabled = false;
++    if (logo.checked && (level.value === "L" || level.value === "M")) {
++      setStatus("Tip: use High error correction with the Sol logo.");
++    } else if (current.version > 15) {
++      setStatus("Long text makes a dense code. Shorten the text or turn off the logo if it does not scan.");
++    } else if (style() === "dark") {
++      setStatus("Inverted codes are not read by some scanners. Use Light when in doubt.");
++    } else {
++      setStatus("");
++    }
++  }
++
++  function schedule() {
++    clearTimeout(timer);
++    timer = setTimeout(update, 120);
++  }
++
++  function toBlob() {
++    return new Promise((resolve, reject) =>
++      canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png")
++    );
++  }
++
++  async function onDownload() {
++    try {
++      const blob = await toBlob();
++      const url = URL.createObjectURL(blob);
++      await browser.downloads.download({ url, filename: "sol-qr.png", saveAs: true });
++      setTimeout(() => URL.revokeObjectURL(url), 60000);
++      setStatus("");
++    } catch (e) {
++      // Closing the "Save as" dialog rejects the promise; that is not an error worth showing.
++      if (!/cancel/i.test(String(e && e.message))) {
++        setStatus("Could not save the image.", true);
++      }
++    }
++  }
++
++  async function onCopy() {
++    try {
++      const blob = await toBlob();
++      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
++      setStatus("Image copied to the clipboard.");
++    } catch (e) {
++      setStatus("Could not copy the image.", true);
++    }
++  }
++
++  async function onUsePage() {
++    try {
++      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
++      if (tab && tab.url) {
++        text.value = tab.url;
++        update();
++      }
++    } catch (e) {
++      setStatus("Could not read the current page address.", true);
++    }
++  }
++
++  text.addEventListener("input", schedule);
++  level.addEventListener("change", update);
++  size.addEventListener("change", update);
++  logo.addEventListener("change", update);
++  for (const radio of document.querySelectorAll('input[name="qr-style"]')) {
++    radio.addEventListener("change", update);
++  }
++  download.addEventListener("click", onDownload);
++  copy.addEventListener("click", onCopy);
++  $("qr-use-page").addEventListener("click", onUsePage);
++  clearPreview();
++})();
+diff --git a/browser/extensions/sol-tools/jar.mn b/browser/extensions/sol-tools/jar.mn
+new file mode 100644
+index 000000000..18f47788e
+--- /dev/null
++++ b/browser/extensions/sol-tools/jar.mn
+@@ -0,0 +1,6 @@
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++browser.jar:
++    builtin-addons/sol-tools/ (extension/**)
+diff --git a/browser/extensions/sol-tools/moz.build b/browser/extensions/sol-tools/moz.build
+new file mode 100644
+index 000000000..d988c0ff9
+--- /dev/null
++++ b/browser/extensions/sol-tools/moz.build
+@@ -0,0 +1,7 @@
++# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
++# vim: set filetype=python:
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++JAR_MANIFESTS += ["jar.mn"]
+diff --git a/browser/extensions/sol-tools/tests/qr-fixtures.json b/browser/extensions/sol-tools/tests/qr-fixtures.json
+new file mode 100644
+index 000000000..925aa54c0
+--- /dev/null
++++ b/browser/extensions/sol-tools/tests/qr-fixtures.json
+@@ -0,0 +1,86 @@
++[
++ {
++  "text": "A",
++  "level": "L",
++  "mask": 0,
++  "version": 1,
++  "sha256": "c70a942b285013ce4027462da7f97dc513d00d26993a78f263b6ca02f4d7ac09"
++ },
++ {
++  "text": "https://example.com",
++  "level": "H",
++  "mask": 3,
++  "version": 3,
++  "sha256": "99b91c20a496e315c536c0a0d59dd7c71bd844393ee063d7cb3dce8e209887ae"
++ },
++ {
++  "text": "https://vhojda.online",
++  "level": "M",
++  "mask": 5,
++  "version": 2,
++  "sha256": "9dafa0af346826a4922513837f34915aab37e759e845308995861da196402191"
++ },
++ {
++  "text": "Light for the web.",
++  "level": "Q",
++  "mask": 1,
++  "version": 2,
++  "sha256": "8f971dbe9a1453c59f6718872f99c0c1e73274edb3fb13ba058ffc9b26742671"
++ },
++ {
++  "text": "Světlo pro web ☀ — Sol",
++  "level": "H",
++  "mask": 4,
++  "version": 4,
++  "sha256": "9025e805e76bf8bd3570c52502b0f82510ac1f441165b52e51cf5e5829ac9021"
++ },
++ {
++  "text": "WIFI:T:WPA;S:Home;P:secret123;;",
++  "level": "M",
++  "mask": 7,
++  "version": 3,
++  "sha256": "f63e95233755f9d1ac633befa2d258e12492060cac0c78b47c6cf667e7377867"
++ },
++ {
++  "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
++  "level": "H",
++  "mask": 2,
++  "version": 10,
++  "sha256": "685f3aa2461043e7a33788e27f87671faffeea3b0c240a6160a7d67ed42707fb"
++ },
++ {
++  "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
++  "level": "Q",
++  "mask": 4,
++  "version": 13,
++  "sha256": "95ac0172fc534e552a2695f48ec45c0a576db0afd90d746933a9e9d1abb27075"
++ },
++ {
++  "text": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
++  "level": "L",
++  "mask": 6,
++  "version": 13,
++  "sha256": "1e5bb1b4f9e7a87ea4e96fc5fd696729970b5b55be3f55d9495fd33f2dc26c6c"
++ },
++ {
++  "text": "https://github.com/vojtechhojda-create/sol-browser",
++  "level": "H",
++  "mask": 2,
++  "version": 6,
++  "sha256": "4faa6f52b7208fe9d29b3747f4f4cf6eab9b26042de61bd9bd49ace2e6fb77a3"
++ },
++ {
++  "text": "01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
++  "level": "M",
++  "mask": 0,
++  "version": 10,
++  "sha256": "f412cfda4fe4bce902a94ee1ab8ba88276e1c3d9b19fbe3a50e04aad48ed9ecb"
++ },
++ {
++  "text": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
++  "level": "H",
++  "mask": 3,
++  "version": 36,
++  "sha256": "c1c3731af890ed7a0d2d11992331825f180f19dd9e45bf6710c8b2488f5ba7b9"
++ }
++]
+\ No newline at end of file
+diff --git a/browser/extensions/sol-tools/tests/qr-test.js b/browser/extensions/sol-tools/tests/qr-test.js
+new file mode 100644
+index 000000000..7d5e268ed
+--- /dev/null
++++ b/browser/extensions/sol-tools/tests/qr-test.js
+@@ -0,0 +1,41 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++// Run with plain Node (no dependencies):
++//   node browser/extensions/sol-tools/tests/qr-test.js
++//
++// Each fixture holds the SHA-256 of the module matrix produced by the Python
++// `qrcode` reference implementation for the same text, level, version and
++// mask. Re-generate them with the reference when the encoder changes.
++"use strict";
++
++const assert = require("assert");
++const crypto = require("crypto");
++const fs = require("fs");
++const path = require("path");
++
++const SolQR = require("../extension/lib/qr.js");
++const fixtures = JSON.parse(fs.readFileSync(path.join(__dirname, "qr-fixtures.json"), "utf8"));
++
++let failed = 0;
++for (const f of fixtures) {
++  const qr = SolQR.encode(f.text, f.level, f.mask);
++  const bits = Array.from(qr.modules).join("");
++  const hash = crypto.createHash("sha256").update(bits).digest("hex");
++  try {
++    assert.strictEqual(qr.version, f.version, "version");
++    assert.strictEqual(hash, f.sha256, "matrix");
++  } catch (e) {
++    failed++;
++    console.error("FAIL", f.level, "mask", f.mask, "v" + f.version, e.message);
++  }
++}
++
++assert.throws(() => SolQR.encode("x".repeat(3000), "H"), RangeError);
++assert.throws(() => SolQR.encode("x", "Z"), RangeError);
++if (failed) {
++  console.error(failed + " of " + fixtures.length + " fixtures failed");
++  process.exit(1);
++}
++console.log("OK - " + fixtures.length + " fixtures match the reference");
+-- 
+2.43.0
+

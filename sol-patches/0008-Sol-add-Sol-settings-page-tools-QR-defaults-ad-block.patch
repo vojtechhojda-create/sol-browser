@@ -1,0 +1,714 @@
+From 776639089371ed859a2b9b4b2ac500472140d247 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Sat, 28 Nov 2026 07:07:02 +0000
+Subject: [PATCH 3/3] Sol: add Sol settings page (tools, QR defaults, ad block
+ switch) and wire it into the sidebar
+
+---
+ .../sol-adblock/extension/background.js       |  15 +-
+ .../sol-adblock/tests/adblock-test.js         |  22 ++-
+ .../sol-tools/extension/lib/settings.js       |  79 +++++++++
+ .../sol-tools/extension/manifest.json         |   4 +
+ .../sol-tools/extension/settings/settings.css | 155 ++++++++++++++++++
+ .../extension/settings/settings.html          |  71 ++++++++
+ .../sol-tools/extension/settings/settings.js  |  85 ++++++++++
+ .../sol-tools/extension/sidebar/sidebar.css   |   9 +-
+ .../sol-tools/extension/sidebar/sidebar.html  |   2 +
+ .../sol-tools/extension/sidebar/sidebar.js    |  14 ++
+ .../sol-tools/extension/sidebar/tools.js      |  39 ++++-
+ .../extensions/sol-tools/tests/tools-test.js  |  26 +++
+ 12 files changed, 509 insertions(+), 12 deletions(-)
+ create mode 100644 browser/extensions/sol-tools/extension/lib/settings.js
+ create mode 100644 browser/extensions/sol-tools/extension/settings/settings.css
+ create mode 100644 browser/extensions/sol-tools/extension/settings/settings.html
+ create mode 100644 browser/extensions/sol-tools/extension/settings/settings.js
+
+diff --git a/browser/extensions/sol-adblock/extension/background.js b/browser/extensions/sol-adblock/extension/background.js
+index 74a8f50a0..97fb76a37 100644
+--- a/browser/extensions/sol-adblock/extension/background.js
++++ b/browser/extensions/sol-adblock/extension/background.js
+@@ -125,7 +125,12 @@ function parseDomains(lines) {
+   return Array.from(seen);
+ }
+ 
+-browser.runtime.onMessage.addListener(message => {
++// Messages from our own pages, and (for "get" and "setEnabled" only) from the
++// Sol Tools settings page.
++const EXTERNAL_SENDER = "sol-tools@sol-browser";
++const EXTERNAL_TYPES = ["adblock:get", "adblock:setEnabled"];
++
++function handleMessage(message) {
+   if (!message || typeof message.type !== "string" || !message.type.startsWith("adblock:")) {
+     return undefined;
+   }
+@@ -164,4 +169,12 @@ browser.runtime.onMessage.addListener(message => {
+     }
+     return snapshot(message.tabId, message.host);
+   })();
++}
++
++browser.runtime.onMessage.addListener(handleMessage);
++browser.runtime.onMessageExternal.addListener((message, sender) => {
++  if (sender.id !== EXTERNAL_SENDER || !message || !EXTERNAL_TYPES.includes(message.type)) {
++    return undefined;
++  }
++  return handleMessage({ type: message.type, enabled: message.enabled, tabId: -1 });
+ });
+diff --git a/browser/extensions/sol-adblock/tests/adblock-test.js b/browser/extensions/sol-adblock/tests/adblock-test.js
+index 7e6cfa39e..8e8e4d986 100644
+--- a/browser/extensions/sol-adblock/tests/adblock-test.js
++++ b/browser/extensions/sol-adblock/tests/adblock-test.js
+@@ -92,6 +92,7 @@ function test(name, fn) {
+   const badges = {};
+   let requestListener = null;
+   let messageListener = null;
++  let externalListener = null;
+   const timers = [];
+   const fakeBrowser = {
+     storage: {
+@@ -100,7 +101,7 @@ function test(name, fn) {
+         async set(o) { for (const k in o) { store[k] = JSON.parse(JSON.stringify(o[k])); } },
+       },
+     },
+-    runtime: { getURL: p => "moz-extension://x/" + p, onMessage: { addListener: f => (messageListener = f) } },
++    runtime: { getURL: p => "moz-extension://x/" + p, onMessage: { addListener: f => (messageListener = f) }, onMessageExternal: { addListener: f => (externalListener = f) } },
+     webRequest: { onBeforeRequest: { addListener: (f, filter, extra) => { requestListener = f; assert.deepStrictEqual(Array.from(extra), ["blocking"]); } } },
+     tabs: { onRemoved: { addListener() {} } },
+     browserAction: { setBadgeText: async o => (badges[o.tabId] = o.text), setBadgeBackgroundColor() {} },
+@@ -113,7 +114,10 @@ function test(name, fn) {
+   vm.runInContext(fs.readFileSync(path.join(EXT, "lib", "adblock-core.js"), "utf8") + "\n;this.SolAdblockCore=SolAdblockCore;", ctx);
+   vm.runInContext(fs.readFileSync(path.join(EXT, "background.js"), "utf8"), ctx);
+   // Results come from another vm realm; round-trip through JSON so deepStrictEqual works.
+-  const plain = async v => JSON.parse(JSON.stringify(await v));
++  const plain = async v => {
++    const x = await v;
++    return x === undefined ? undefined : JSON.parse(JSON.stringify(x));
++  };
+   const req = (tabId, type, url, extra = {}) => plain(requestListener({ tabId, type, url, ...extra }));
+   const msg = (type, extra) => plain(messageListener({ type: "adblock:" + type, tabId: 1, host: "news.example.org", ...extra }));
+ 
+@@ -170,6 +174,20 @@ function test(name, fn) {
+     assert.strictEqual(s.total, 0);
+     assert.strictEqual(store["adblock-stats"].total, 0);
+   });
++  await test("background: external messages only from Sol Tools and only get/setEnabled", async () => {
++    const ext = (id, m) => plain(externalListener(m, { id }));
++    const s1 = await ext("sol-tools@sol-browser", { type: "adblock:get" });
++    assert.strictEqual(s1.enabled, true);
++    const s2 = await ext("sol-tools@sol-browser", { type: "adblock:setEnabled", enabled: false });
++    assert.strictEqual(s2.enabled, false);
++    assert.strictEqual(store["adblock-settings"].enabled, false);
++    assert.strictEqual(await ext("evil@example", { type: "adblock:setEnabled", enabled: true }), undefined);
++    assert.strictEqual((await msg("get")).enabled, false, "foreign sender changed nothing");
++    assert.strictEqual(await ext("sol-tools@sol-browser", { type: "adblock:saveLists", custom: ["x.com"] }), undefined);
++    assert.strictEqual(await ext("sol-tools@sol-browser", { type: "adblock:resetStats" }), undefined);
++    assert.strictEqual(await ext("sol-tools@sol-browser", null), undefined);
++    await ext("sol-tools@sol-browser", { type: "adblock:setEnabled", enabled: true });
++  });
+   await test("background: ignores foreign messages", () => {
+     assert.strictEqual(messageListener({ type: "pomodoro:get" }), undefined);
+     assert.strictEqual(messageListener(null), undefined);
+diff --git a/browser/extensions/sol-tools/extension/lib/settings.js b/browser/extensions/sol-tools/extension/lib/settings.js
+new file mode 100644
+index 000000000..7a272d5cf
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/lib/settings.js
+@@ -0,0 +1,79 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/**
++ * Sol settings (stored in storage.local under "sol-settings"): which Sol Tools
++ * are shown and the defaults of the QR generator. normalize() accepts anything
++ * (including missing or damaged data) and always returns a valid object.
++ */
++"use strict";
++
++var SolSettings = (function () {
++  const KEY = "sol-settings";
++  const TOOLS = [
++    ["qr", "QR code"],
++    ["password", "Passwords"],
++    ["calc", "Calculator"],
++    ["units", "Units"],
++    ["notes", "Notes"],
++    ["timer", "Timer"],
++  ];
++  const QR_LEVELS = ["L", "M", "Q", "H"];
++  const QR_SIZES = [256, 512, 1024];
++  const QR_STYLES = ["light", "dark"];
++
++  function defaults() {
++    const tools = {};
++    for (const [id] of TOOLS) {
++      tools[id] = true;
++    }
++    return { tools, qr: { level: "H", size: 512, style: "light", logo: true } };
++  }
++
++  const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
++
++  function normalize(raw) {
++    const s = defaults();
++    const r = raw && typeof raw === "object" ? raw : {};
++    if (r.tools && typeof r.tools === "object") {
++      for (const [id] of TOOLS) {
++        if (own(r.tools, id) && typeof r.tools[id] === "boolean") {
++          s.tools[id] = r.tools[id];
++        }
++      }
++    }
++    if (!TOOLS.some(([id]) => s.tools[id])) {
++      s.tools.qr = true; // at least one tool must stay available
++    }
++    const q = r.qr && typeof r.qr === "object" ? r.qr : {};
++    if (own(q, "level") && QR_LEVELS.includes(q.level)) {
++      s.qr.level = q.level;
++    }
++    if (own(q, "size") && QR_SIZES.includes(Number(q.size))) {
++      s.qr.size = Number(q.size);
++    }
++    if (own(q, "style") && QR_STYLES.includes(q.style)) {
++      s.qr.style = q.style;
++    }
++    if (own(q, "logo") && typeof q.logo === "boolean") {
++      s.qr.logo = q.logo;
++    }
++    return s;
++  }
++
++  async function load() {
++    const stored = await browser.storage.local.get(KEY);
++    return normalize(stored[KEY]);
++  }
++
++  function save(settings) {
++    return browser.storage.local.set({ [KEY]: normalize(settings) });
++  }
++
++  return { KEY, TOOLS, QR_LEVELS, QR_SIZES, QR_STYLES, defaults, normalize, load, save };
++})();
++
++if (typeof module !== "undefined" && module.exports) {
++  module.exports = SolSettings;
++}
+diff --git a/browser/extensions/sol-tools/extension/manifest.json b/browser/extensions/sol-tools/extension/manifest.json
+index ec783bbc9..910c194b4 100644
+--- a/browser/extensions/sol-tools/extension/manifest.json
++++ b/browser/extensions/sol-tools/extension/manifest.json
+@@ -33,5 +33,9 @@
+     "default_icon": "icons/sol-tools.svg",
+     "browser_style": false,
+     "open_at_install": false
++  },
++  "options_ui": {
++    "page": "settings/settings.html",
++    "open_in_tab": true
+   }
+ }
+diff --git a/browser/extensions/sol-tools/extension/settings/settings.css b/browser/extensions/sol-tools/extension/settings/settings.css
+new file mode 100644
+index 000000000..581500f10
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/settings/settings.css
+@@ -0,0 +1,155 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++:root {
++  color-scheme: light dark;
++  --bg: #fbf7f2;
++  --surface: #f1eae2;
++  --border: #ddd2c5;
++  --text: #171310;
++  --muted: #7a6d61;
++  --accent: #e8691a;
++  --accent-text: #ffffff;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root {
++    --bg: #171310;
++    --surface: #211b16;
++    --border: #3a3028;
++    --text: #f5f7fa;
++    --muted: #a89b8e;
++    --accent: #ff8a3d;
++    --accent-text: #171310;
++  }
++}
++
++body {
++  margin: 0;
++  background: var(--bg);
++  color: var(--text);
++  font: 14px/1.5 system-ui, "Segoe UI", sans-serif;
++}
++
++main {
++  max-width: 640px;
++  margin: 0 auto;
++  padding: 24px 16px;
++}
++
++h1 {
++  font-size: 20px;
++}
++
++h2 {
++  margin: 24px 0 4px;
++  font-size: 15px;
++}
++
++.muted {
++  margin: 0 0 8px;
++  color: var(--muted);
++}
++
++textarea {
++  box-sizing: border-box;
++  width: 100%;
++  padding: 8px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  background: var(--surface);
++  color: var(--text);
++  font: 13px/1.4 ui-monospace, Consolas, monospace;
++}
++
++textarea:focus-visible,
++button:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 1px;
++}
++
++.actions {
++  display: flex;
++  align-items: center;
++  gap: 12px;
++  margin-top: 12px;
++}
++
++button.primary {
++  padding: 6px 14px;
++  border: 1px solid var(--accent);
++  border-radius: 6px;
++  background: var(--accent);
++  color: var(--accent-text);
++  font: inherit;
++  font-weight: 600;
++  cursor: pointer;
++}
++
++button.link {
++  padding: 0;
++  border: 0;
++  background: none;
++  color: var(--accent);
++  font: inherit;
++  text-decoration: underline;
++  cursor: pointer;
++}
++
++.top {
++  padding-inline-start: 20px;
++  font-variant-numeric: tabular-nums;
++}
++
++section {
++  margin-top: 8px;
++}
++
++.checks,
++.grid {
++  display: grid;
++  gap: 6px;
++}
++
++.grid {
++  grid-template-columns: max-content 1fr;
++  align-items: center;
++  gap: 8px 12px;
++}
++
++.check {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  margin: 6px 0;
++}
++
++input[type="checkbox"] {
++  accent-color: var(--accent);
++}
++
++select {
++  padding: 5px 8px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  background: var(--surface);
++  color: var(--text);
++  font: inherit;
++}
++
++.info {
++  display: grid;
++  grid-template-columns: max-content 1fr;
++  gap: 4px 16px;
++  margin: 0 0 8px;
++}
++
++.info dd {
++  margin: 0;
++  font-weight: 600;
++}
++
++a {
++  color: var(--accent);
++}
+diff --git a/browser/extensions/sol-tools/extension/settings/settings.html b/browser/extensions/sol-tools/extension/settings/settings.html
+new file mode 100644
+index 000000000..ac05e1442
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/settings/settings.html
+@@ -0,0 +1,71 @@
++<!DOCTYPE html>
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<html lang="en">
++  <head>
++    <meta charset="utf-8" />
++    <title>Sol settings</title>
++    <link rel="stylesheet" href="settings.css" />
++  </head>
++  <body>
++    <main>
++      <h1>Sol settings</h1>
++      <p class="muted">Changes are saved automatically.</p>
++
++      <section>
++        <h2>Sol Tools</h2>
++        <p class="muted">Choose which tools appear in the Sol Tools sidebar. At least one stays on.</p>
++        <div id="tools" class="checks"></div>
++      </section>
++
++      <section>
++        <h2>QR code generator</h2>
++        <p class="muted">Defaults used when the QR panel opens.</p>
++        <div class="grid">
++          <label for="qr-level">Error correction</label>
++          <select id="qr-level">
++            <option value="L">Low (7 %)</option>
++            <option value="M">Medium (15 %)</option>
++            <option value="Q">Quartile (25 %)</option>
++            <option value="H">High (30 %)</option>
++          </select>
++          <label for="qr-size">PNG size</label>
++          <select id="qr-size">
++            <option value="256">256 px</option>
++            <option value="512">512 px</option>
++            <option value="1024">1024 px</option>
++          </select>
++          <label for="qr-style">Style</label>
++          <select id="qr-style">
++            <option value="light">Light</option>
++            <option value="dark">Dark (inverted, not read by some scanners)</option>
++          </select>
++        </div>
++        <label class="check"><input type="checkbox" id="qr-logo" /> Sol logo in the bottom-right corner</label>
++      </section>
++
++      <section>
++        <h2>Ad and tracker blocking</h2>
++        <label class="check"><input type="checkbox" id="adblock-enabled" /> Block ads and trackers</label>
++        <p id="adblock-status" class="muted" role="status"></p>
++        <p class="muted">Domain list, whitelist and statistics: Add-ons and themes → Sol Ad Block → Preferences. A single site can be paused from the toolbar button.</p>
++      </section>
++
++      <section>
++        <h2>Browser</h2>
++        <dl class="info">
++          <dt>Name</dt><dd>Sol</dd>
++          <dt>Tagline</dt><dd>Light for the web.</dd>
++        </dl>
++        <p class="muted">The name is part of the browser build and cannot be changed here. The welcome page opens on the first run: <a href="about:sol" target="_blank" rel="noopener">about:sol</a>.</p>
++        <p class="muted">Wallpaper: choose <em>Sol Waves Dark</em> or <em>Sol Waves Light</em> under Add-ons and themes → Themes.</p>
++      </section>
++
++      <button type="button" id="reset" class="link">Reset Sol Tools settings to defaults</button>
++      <p id="status" class="muted" role="status" aria-live="polite"></p>
++    </main>
++    <script src="../lib/settings.js"></script>
++    <script src="settings.js"></script>
++  </body>
++</html>
+diff --git a/browser/extensions/sol-tools/extension/settings/settings.js b/browser/extensions/sol-tools/extension/settings/settings.js
+new file mode 100644
+index 000000000..bdf67e39b
+--- /dev/null
++++ b/browser/extensions/sol-tools/extension/settings/settings.js
+@@ -0,0 +1,85 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++"use strict";
++
++(async function () {
++  const $ = id => document.getElementById(id);
++  const ADBLOCK_ID = "sol-adblock@sol-browser";
++  let settings = await SolSettings.load();
++  let statusTimer = 0;
++
++  function say(message) {
++    $("status").textContent = message;
++    clearTimeout(statusTimer);
++    statusTimer = setTimeout(() => ($("status").textContent = ""), 2500);
++  }
++
++  async function persist() {
++    await SolSettings.save(settings);
++    say("Saved.");
++  }
++
++  function render() {
++    const box = $("tools");
++    box.textContent = "";
++    for (const [id, label] of SolSettings.TOOLS) {
++      const l = document.createElement("label");
++      l.className = "check";
++      const input = document.createElement("input");
++      input.type = "checkbox";
++      input.checked = settings.tools[id];
++      input.addEventListener("change", async () => {
++        settings.tools[id] = input.checked;
++        const normalized = SolSettings.normalize(settings);
++        const blocked = !input.checked && normalized.tools[id];
++        if (blocked) {
++          input.checked = true; // the last tool cannot be switched off
++        }
++        settings = normalized;
++        await SolSettings.save(settings);
++        say(blocked ? "At least one tool must stay on." : "Saved.");
++      });
++      l.append(input, document.createTextNode(" " + label));
++      box.appendChild(l);
++    }
++    $("qr-level").value = settings.qr.level;
++    $("qr-size").value = String(settings.qr.size);
++    $("qr-style").value = settings.qr.style;
++    $("qr-logo").checked = settings.qr.logo;
++  }
++
++  $("qr-level").addEventListener("change", () => { settings.qr.level = $("qr-level").value; persist(); });
++  $("qr-size").addEventListener("change", () => { settings.qr.size = Number($("qr-size").value); persist(); });
++  $("qr-style").addEventListener("change", () => { settings.qr.style = $("qr-style").value; persist(); });
++  $("qr-logo").addEventListener("change", () => { settings.qr.logo = $("qr-logo").checked; persist(); });
++  $("reset").addEventListener("click", async () => {
++    settings = SolSettings.defaults();
++    render();
++    await persist();
++  });
++
++  // Ad block lives in its own built-in extension; talk to it by id.
++  const adblock = $("adblock-enabled");
++  const adblockSend = (type, extra) => browser.runtime.sendMessage(ADBLOCK_ID, { type: "adblock:" + type, tabId: -1, ...extra });
++  try {
++    const state = await adblockSend("get");
++    adblock.checked = state.enabled;
++    adblock.addEventListener("change", async () => {
++      try {
++        const s = await adblockSend("setEnabled", { enabled: adblock.checked });
++        adblock.checked = s.enabled;
++        $("adblock-status").textContent = s.enabled ? "Blocking is on." : "Blocking is off. Reload open pages to apply.";
++      } catch (e) {
++        $("adblock-status").textContent = "Could not change the setting.";
++      }
++    });
++    $("adblock-status").textContent = state.enabled ? "Blocking is on." : "Blocking is off.";
++  } catch (e) {
++    adblock.disabled = true;
++    $("adblock-status").textContent = "Sol Ad Block is not available.";
++  }
++
++  render();
++})();
+diff --git a/browser/extensions/sol-tools/extension/sidebar/sidebar.css b/browser/extensions/sol-tools/extension/sidebar/sidebar.css
+index 7a3221b29..ce4dea19b 100644
+--- a/browser/extensions/sol-tools/extension/sidebar/sidebar.css
++++ b/browser/extensions/sol-tools/extension/sidebar/sidebar.css
+@@ -40,8 +40,15 @@ body {
+   font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
+ }
+ 
++.head {
++  display: flex;
++  align-items: baseline;
++  justify-content: space-between;
++  margin-bottom: 10px;
++}
++
+ h1 {
+-  margin: 0 0 10px;
++  margin: 0;
+   font-size: 16px;
+   font-weight: 600;
+ }
+diff --git a/browser/extensions/sol-tools/extension/sidebar/sidebar.html b/browser/extensions/sol-tools/extension/sidebar/sidebar.html
+index 5840af38e..934aca824 100644
+--- a/browser/extensions/sol-tools/extension/sidebar/sidebar.html
++++ b/browser/extensions/sol-tools/extension/sidebar/sidebar.html
+@@ -12,6 +12,7 @@
+   <body>
+     <header class="head">
+       <h1>Sol Tools</h1>
++      <button type="button" id="open-settings" class="link">Settings</button>
+     </header>
+ 
+     <nav class="tools" role="tablist" aria-label="Tools">
+@@ -152,6 +153,7 @@
+     <script src="../lib/calc.js"></script>
+     <script src="../lib/units.js"></script>
+     <script src="../lib/pomodoro.js"></script>
++    <script src="../lib/settings.js"></script>
+     <script src="sidebar.js"></script>
+     <script src="tools.js"></script>
+   </body>
+diff --git a/browser/extensions/sol-tools/extension/sidebar/sidebar.js b/browser/extensions/sol-tools/extension/sidebar/sidebar.js
+index 838d458f8..3ed5450cd 100644
+--- a/browser/extensions/sol-tools/extension/sidebar/sidebar.js
++++ b/browser/extensions/sol-tools/extension/sidebar/sidebar.js
+@@ -125,5 +125,19 @@
+   download.addEventListener("click", onDownload);
+   copy.addEventListener("click", onCopy);
+   $("qr-use-page").addEventListener("click", onUsePage);
++  function applyQrDefaults(settings) {
++    level.value = settings.qr.level;
++    size.value = String(settings.qr.size);
++    document.querySelector(`input[name="qr-style"][value="${settings.qr.style}"]`).checked = true;
++    logo.checked = settings.qr.logo;
++    update();
++  }
++
+   clearPreview();
++  SolSettings.load().then(applyQrDefaults).catch(() => {});
++  browser.storage.onChanged.addListener((changes, area) => {
++    if (area === "local" && changes[SolSettings.KEY]) {
++      applyQrDefaults(SolSettings.normalize(changes[SolSettings.KEY].newValue));
++    }
++  });
+ })();
+diff --git a/browser/extensions/sol-tools/extension/sidebar/tools.js b/browser/extensions/sol-tools/extension/sidebar/tools.js
+index 5d51b8719..42d378e57 100644
+--- a/browser/extensions/sol-tools/extension/sidebar/tools.js
++++ b/browser/extensions/sol-tools/extension/sidebar/tools.js
+@@ -10,7 +10,13 @@
+ 
+   // ---- Tabs ------------------------------------------------------------------
+   const tabs = Array.from(document.querySelectorAll(".tool-tab"));
++  const visibleTabs = () => tabs.filter(t => !t.hidden);
+   function showTool(name) {
++    const wanted = tabs.find(t => t.dataset.tool === name && !t.hidden) || visibleTabs()[0];
++    if (!wanted) {
++      return;
++    }
++    name = wanted.dataset.tool;
+     for (const tab of tabs) {
+       const active = tab.dataset.tool === name;
+       tab.classList.toggle("active", active);
+@@ -27,10 +33,11 @@
+   for (const tab of tabs) {
+     tab.addEventListener("click", () => showTool(tab.dataset.tool));
+     tab.addEventListener("keydown", event => {
+-      const i = tabs.indexOf(tab);
++      const shown = visibleTabs();
++      const i = shown.indexOf(tab);
+       const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+       if (step) {
+-        const target = tabs[(i + step + tabs.length) % tabs.length];
++        const target = shown[(i + step + shown.length) % shown.length];
+         target.focus();
+         showTool(target.dataset.tool);
+         event.preventDefault();
+@@ -358,11 +365,27 @@
+     refresh();
+   })();
+ 
+-  let saved = null;
+-  try {
+-    saved = localStorage.getItem("sol-tools-tab");
+-  } catch (e) {
+-    // ignore
++  // Which tools are shown comes from the Sol settings page.
++  function applyToolSettings(settings, keepCurrent) {
++    for (const tab of tabs) {
++      tab.hidden = !settings.tools[tab.dataset.tool];
++    }
++    const current = tabs.find(t => t.classList.contains("active"));
++    showTool(keepCurrent && current ? current.dataset.tool : initialTab());
++  }
++  function initialTab() {
++    try {
++      return localStorage.getItem("sol-tools-tab") || "qr";
++    } catch (e) {
++      return "qr";
++    }
+   }
+-  showTool(tabs.some(t => t.dataset.tool === saved) ? saved : "qr");
++  showTool(initialTab());
++  SolSettings.load().then(s => applyToolSettings(s, false)).catch(() => {});
++  browser.storage.onChanged.addListener((changes, area) => {
++    if (area === "local" && changes[SolSettings.KEY]) {
++      applyToolSettings(SolSettings.normalize(changes[SolSettings.KEY].newValue), true);
++    }
++  });
++  $("open-settings").addEventListener("click", () => browser.runtime.openOptionsPage());
+ })();
+diff --git a/browser/extensions/sol-tools/tests/tools-test.js b/browser/extensions/sol-tools/tests/tools-test.js
+index 4dd2bb6d2..517614c1e 100644
+--- a/browser/extensions/sol-tools/tests/tools-test.js
++++ b/browser/extensions/sol-tools/tests/tools-test.js
+@@ -12,6 +12,7 @@ const SolPassword = require(lib + "password.js");
+ const SolCalc = require(lib + "calc.js");
+ const SolUnits = require(lib + "units.js");
+ const SolPomodoro = require(lib + "pomodoro.js");
++const SolSettings = require(lib + "settings.js");
+ 
+ let count = 0;
+ function test(name, fn) {
+@@ -144,4 +145,29 @@ test("pomodoro reset and settings", () => {
+   assert.deepStrictEqual(SolPomodoro.normalizeSettings({ work: "abc", short: 0, long: 999, every: 1 }), { work: 25, short: 5, long: 15, every: 4 });
+ });
+ 
++// ---- settings ----
++test("settings defaults", () => {
++  const d = SolSettings.defaults();
++  assert.deepStrictEqual(Object.keys(d.tools), ["qr", "password", "calc", "units", "notes", "timer"]);
++  assert.ok(Object.values(d.tools).every(Boolean));
++  assert.deepStrictEqual(d.qr, { level: "H", size: 512, style: "light", logo: true });
++});
++test("settings normalize accepts valid data", () => {
++  const s = SolSettings.normalize({ tools: { calc: false, notes: false }, qr: { level: "M", size: "1024", style: "dark", logo: false } });
++  assert.strictEqual(s.tools.calc, false);
++  assert.strictEqual(s.tools.qr, true);
++  assert.deepStrictEqual(s.qr, { level: "M", size: 1024, style: "dark", logo: false });
++});
++test("settings normalize survives garbage", () => {
++  for (const bad of [undefined, null, 5, "x", [], { tools: 3, qr: "no" }, { qr: { level: "Z", size: 7, style: 1, logo: "yes" } }, { tools: { qr: "yes", __proto__: { calc: false } } }]) {
++    assert.deepStrictEqual(SolSettings.normalize(bad), SolSettings.defaults());
++  }
++});
++test("settings keep at least one tool", () => {
++  const off = { qr: false, password: false, calc: false, units: false, notes: false, timer: false };
++  const s = SolSettings.normalize({ tools: off });
++  assert.strictEqual(Object.values(s.tools).filter(Boolean).length, 1);
++  assert.strictEqual(SolSettings.normalize({ tools: { ...off, timer: true } }).tools.qr, false);
++});
++
+ console.log(process.exitCode ? "FAILED" : `OK - ${count} checks passed`);
+-- 
+2.43.0
+

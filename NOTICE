@@ -1,0 +1,16 @@
+Sol Browser
+Copyright (c) Sol Browser contributors
+
+Sol Browser is built from the Firefox ESR source code published by Mozilla
+(https://github.com/mozilla-firefox/firefox), to which the patches in this
+repository are applied at build time. The upstream code is licensed under the
+Mozilla Public License, v. 2.0, and remains the property of its respective
+authors. The Sol patches in this repository are also licensed under the
+Mozilla Public License, v. 2.0 (see LICENSE).
+
+"Firefox", "Mozilla" and related names and logos are trademarks of the
+Mozilla Foundation. Sol Browser is an independent project. It is not
+affiliated with, endorsed by or sponsored by Mozilla, and Sol builds are not
+Mozilla Firefox.
+
+Sol Browser uses the Gecko engine.

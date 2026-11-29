@@ -1,0 +1,3238 @@
+From cd66dddd7062974dc4c901ea0ba271fbfdad793f Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Sat, 28 Nov 2026 17:33:52 +0000
+Subject: [PATCH] Sol: remove Sol Tools; keep the ad block on/off switch on its
+ own options page
+
+---
+ browser/components/sol/sol.html               |   1 -
+ browser/extensions/moz.build                  |   1 -
+ .../sol-adblock/extension/background.js       |  15 +-
+ .../sol-adblock/extension/options/options.css |  11 +
+ .../extension/options/options.html            |   2 +
+ .../sol-adblock/extension/options/options.js  |   2 +
+ .../sol-adblock/tests/adblock-test.js         |  25 +-
+ .../sol-tools/extension/background.js         |  92 ----
+ .../sol-tools/extension/icons/sol-tools.svg   |   9 -
+ .../sol-tools/extension/lib/calc.js           | 170 -------
+ .../sol-tools/extension/lib/password.js       |  95 ----
+ .../sol-tools/extension/lib/pomodoro.js       | 104 -----
+ .../sol-tools/extension/lib/qr-render.js      | 116 -----
+ .../extensions/sol-tools/extension/lib/qr.js  | 425 ------------------
+ .../sol-tools/extension/lib/settings.js       |  79 ----
+ .../sol-tools/extension/lib/units.js          | 132 ------
+ .../sol-tools/extension/manifest.json         |  41 --
+ .../sol-tools/extension/settings/settings.css | 155 -------
+ .../extension/settings/settings.html          |  71 ---
+ .../sol-tools/extension/settings/settings.js  |  85 ----
+ .../sol-tools/extension/sidebar/sidebar.css   | 298 ------------
+ .../sol-tools/extension/sidebar/sidebar.html  | 160 -------
+ .../sol-tools/extension/sidebar/sidebar.js    | 143 ------
+ .../sol-tools/extension/sidebar/tools.js      | 391 ----------------
+ browser/extensions/sol-tools/jar.mn           |   6 -
+ browser/extensions/sol-tools/moz.build        |   7 -
+ .../sol-tools/tests/qr-fixtures.json          |  86 ----
+ browser/extensions/sol-tools/tests/qr-test.js |  41 --
+ .../extensions/sol-tools/tests/tools-test.js  | 173 -------
+ 29 files changed, 25 insertions(+), 2911 deletions(-)
+ delete mode 100644 browser/extensions/sol-tools/extension/background.js
+ delete mode 100644 browser/extensions/sol-tools/extension/icons/sol-tools.svg
+ delete mode 100644 browser/extensions/sol-tools/extension/lib/calc.js
+ delete mode 100644 browser/extensions/sol-tools/extension/lib/password.js
+ delete mode 100644 browser/extensions/sol-tools/extension/lib/pomodoro.js
+ delete mode 100644 browser/extensions/sol-tools/extension/lib/qr-render.js
+ delete mode 100644 browser/extensions/sol-tools/extension/lib/qr.js
+ delete mode 100644 browser/extensions/sol-tools/extension/lib/settings.js
+ delete mode 100644 browser/extensions/sol-tools/extension/lib/units.js
+ delete mode 100644 browser/extensions/sol-tools/extension/manifest.json
+ delete mode 100644 browser/extensions/sol-tools/extension/settings/settings.css
+ delete mode 100644 browser/extensions/sol-tools/extension/settings/settings.html
+ delete mode 100644 browser/extensions/sol-tools/extension/settings/settings.js
+ delete mode 100644 browser/extensions/sol-tools/extension/sidebar/sidebar.css
+ delete mode 100644 browser/extensions/sol-tools/extension/sidebar/sidebar.html
+ delete mode 100644 browser/extensions/sol-tools/extension/sidebar/sidebar.js
+ delete mode 100644 browser/extensions/sol-tools/extension/sidebar/tools.js
+ delete mode 100644 browser/extensions/sol-tools/jar.mn
+ delete mode 100644 browser/extensions/sol-tools/moz.build
+ delete mode 100644 browser/extensions/sol-tools/tests/qr-fixtures.json
+ delete mode 100644 browser/extensions/sol-tools/tests/qr-test.js
+ delete mode 100644 browser/extensions/sol-tools/tests/tools-test.js
+
+diff --git a/browser/components/sol/sol.html b/browser/components/sol/sol.html
+index 47cc0f28a..24b18961d 100644
+--- a/browser/components/sol/sol.html
++++ b/browser/components/sol/sol.html
+@@ -28,7 +28,6 @@
+       <p class="tagline">Light for the web.</p>
+ 
+       <ul class="tips">
+-        <li><strong>Sol Tools</strong> are in the sidebar: QR codes, passwords, calculator, unit converter, notes and a timer.</li>
+         <li><strong>Sol Ad Block</strong> has a button in the toolbar. You can pause it for a single site.</li>
+         <li><strong>Themes:</strong> Sol Dark, Sol Light and the wave variants are in Add-ons and themes.</li>
+       </ul>
+diff --git a/browser/extensions/moz.build b/browser/extensions/moz.build
+index 4cf9d6481..bbbb5f938 100644
+--- a/browser/extensions/moz.build
++++ b/browser/extensions/moz.build
+@@ -9,7 +9,6 @@ DIRS += [
+     "pictureinpicture",
+     "search-detection",
+     "sol-adblock",
+-    "sol-tools",
+     "newtab",
+ ]
+ 
+diff --git a/browser/extensions/sol-adblock/extension/background.js b/browser/extensions/sol-adblock/extension/background.js
+index 97fb76a37..74a8f50a0 100644
+--- a/browser/extensions/sol-adblock/extension/background.js
++++ b/browser/extensions/sol-adblock/extension/background.js
+@@ -125,12 +125,7 @@ function parseDomains(lines) {
+   return Array.from(seen);
+ }
+ 
+-// Messages from our own pages, and (for "get" and "setEnabled" only) from the
+-// Sol Tools settings page.
+-const EXTERNAL_SENDER = "sol-tools@sol-browser";
+-const EXTERNAL_TYPES = ["adblock:get", "adblock:setEnabled"];
+-
+-function handleMessage(message) {
++browser.runtime.onMessage.addListener(message => {
+   if (!message || typeof message.type !== "string" || !message.type.startsWith("adblock:")) {
+     return undefined;
+   }
+@@ -169,12 +164,4 @@ function handleMessage(message) {
+     }
+     return snapshot(message.tabId, message.host);
+   })();
+-}
+-
+-browser.runtime.onMessage.addListener(handleMessage);
+-browser.runtime.onMessageExternal.addListener((message, sender) => {
+-  if (sender.id !== EXTERNAL_SENDER || !message || !EXTERNAL_TYPES.includes(message.type)) {
+-    return undefined;
+-  }
+-  return handleMessage({ type: message.type, enabled: message.enabled, tabId: -1 });
+ });
+diff --git a/browser/extensions/sol-adblock/extension/options/options.css b/browser/extensions/sol-adblock/extension/options/options.css
+index 2b855e600..49e4597a5 100644
+--- a/browser/extensions/sol-adblock/extension/options/options.css
++++ b/browser/extensions/sol-adblock/extension/options/options.css
+@@ -101,3 +101,14 @@ button.link {
+   padding-inline-start: 20px;
+   font-variant-numeric: tabular-nums;
+ }
++
++.check {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  margin: 8px 0;
++}
++
++input[type="checkbox"] {
++  accent-color: var(--accent);
++}
+diff --git a/browser/extensions/sol-adblock/extension/options/options.html b/browser/extensions/sol-adblock/extension/options/options.html
+index 478ed8c9c..a8b24c02f 100644
+--- a/browser/extensions/sol-adblock/extension/options/options.html
++++ b/browser/extensions/sol-adblock/extension/options/options.html
+@@ -11,6 +11,8 @@
+   <body>
+     <main>
+       <h1>Sol Ad Block</h1>
++      <label class="check"><input type="checkbox" id="enabled" /> Block ads and trackers</label>
++      <p class="muted">Turning blocking on or off applies to pages loaded afterwards. A single site can be paused from the toolbar button.</p>
+       <p class="muted"><span id="default-count">0</span> domains are blocked by the built-in list. Subdomains are included.</p>
+ 
+       <h2>Extra domains to block</h2>
+diff --git a/browser/extensions/sol-adblock/extension/options/options.js b/browser/extensions/sol-adblock/extension/options/options.js
+index 4cc8537a4..e20a63cb9 100644
+--- a/browser/extensions/sol-adblock/extension/options/options.js
++++ b/browser/extensions/sol-adblock/extension/options/options.js
+@@ -10,6 +10,7 @@
+   const lines = id => $(id).value.split(/\r?\n/);
+ 
+   function render(s) {
++    $("enabled").checked = s.enabled;
+     $("default-count").textContent = s.defaultCount;
+     $("custom").value = s.custom.join("\n");
+     $("whitelist").value = s.whitelist.join("\n");
+@@ -28,5 +29,6 @@
+     $("status").textContent = "Saved. Invalid lines were removed.";
+   });
+   $("reset").addEventListener("click", async () => render(await send("resetStats")));
++  $("enabled").addEventListener("change", async () => render(await send("setEnabled", { enabled: $("enabled").checked })));
+   render(await send("get"));
+ })();
+diff --git a/browser/extensions/sol-adblock/tests/adblock-test.js b/browser/extensions/sol-adblock/tests/adblock-test.js
+index 8e8e4d986..8ee35326f 100644
+--- a/browser/extensions/sol-adblock/tests/adblock-test.js
++++ b/browser/extensions/sol-adblock/tests/adblock-test.js
+@@ -92,7 +92,6 @@ function test(name, fn) {
+   const badges = {};
+   let requestListener = null;
+   let messageListener = null;
+-  let externalListener = null;
+   const timers = [];
+   const fakeBrowser = {
+     storage: {
+@@ -101,7 +100,7 @@ function test(name, fn) {
+         async set(o) { for (const k in o) { store[k] = JSON.parse(JSON.stringify(o[k])); } },
+       },
+     },
+-    runtime: { getURL: p => "moz-extension://x/" + p, onMessage: { addListener: f => (messageListener = f) }, onMessageExternal: { addListener: f => (externalListener = f) } },
++    runtime: { getURL: p => "moz-extension://x/" + p, onMessage: { addListener: f => (messageListener = f) } },
+     webRequest: { onBeforeRequest: { addListener: (f, filter, extra) => { requestListener = f; assert.deepStrictEqual(Array.from(extra), ["blocking"]); } } },
+     tabs: { onRemoved: { addListener() {} } },
+     browserAction: { setBadgeText: async o => (badges[o.tabId] = o.text), setBadgeBackgroundColor() {} },
+@@ -158,6 +157,14 @@ function test(name, fn) {
+     await msg("setEnabled", { enabled: true });
+     assert.deepStrictEqual(await req(2, "script", "https://cdn.taboola.com/a.js"), { cancel: true });
+   });
++  await test("background: options page switch (setEnabled) persists", async () => {
++    let s = await msg("setEnabled", { enabled: false });
++    assert.strictEqual(s.enabled, false);
++    assert.strictEqual(store["adblock-settings"].enabled, false);
++    assert.deepStrictEqual(await req(2, "script", "https://cdn.taboola.com/a.js"), {});
++    s = await msg("setEnabled", { enabled: true });
++    assert.strictEqual(s.enabled, true);
++  });
+   await test("background: custom domains and whitelist from options", async () => {
+     let s = await msg("saveLists", { custom: ["Tracker.Example.com", "junk line", "||ads.foo.net^"], whitelist: ["https://www.keep.org/"] });
+     assert.deepStrictEqual(s.custom, ["tracker.example.com", "ads.foo.net"]);
+@@ -174,20 +181,6 @@ function test(name, fn) {
+     assert.strictEqual(s.total, 0);
+     assert.strictEqual(store["adblock-stats"].total, 0);
+   });
+-  await test("background: external messages only from Sol Tools and only get/setEnabled", async () => {
+-    const ext = (id, m) => plain(externalListener(m, { id }));
+-    const s1 = await ext("sol-tools@sol-browser", { type: "adblock:get" });
+-    assert.strictEqual(s1.enabled, true);
+-    const s2 = await ext("sol-tools@sol-browser", { type: "adblock:setEnabled", enabled: false });
+-    assert.strictEqual(s2.enabled, false);
+-    assert.strictEqual(store["adblock-settings"].enabled, false);
+-    assert.strictEqual(await ext("evil@example", { type: "adblock:setEnabled", enabled: true }), undefined);
+-    assert.strictEqual((await msg("get")).enabled, false, "foreign sender changed nothing");
+-    assert.strictEqual(await ext("sol-tools@sol-browser", { type: "adblock:saveLists", custom: ["x.com"] }), undefined);
+-    assert.strictEqual(await ext("sol-tools@sol-browser", { type: "adblock:resetStats" }), undefined);
+-    assert.strictEqual(await ext("sol-tools@sol-browser", null), undefined);
+-    await ext("sol-tools@sol-browser", { type: "adblock:setEnabled", enabled: true });
+-  });
+   await test("background: ignores foreign messages", () => {
+     assert.strictEqual(messageListener({ type: "pomodoro:get" }), undefined);
+     assert.strictEqual(messageListener(null), undefined);
+diff --git a/browser/extensions/sol-tools/extension/background.js b/browser/extensions/sol-tools/extension/background.js
+deleted file mode 100644
+index d79a7c4a3..000000000
+--- a/browser/extensions/sol-tools/extension/background.js
++++ /dev/null
+@@ -1,92 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-/**
+- * Sol Tools background (event page). Owns the Pomodoro timer so it keeps
+- * running when the sidebar is closed: the state lives in storage.local and an
+- * alarm fires when a phase ends.
+- */
+-"use strict";
+-
+-const POMODORO_KEY = "pomodoro";
+-const POMODORO_ALARM = "sol-pomodoro";
+-const PHASE_LABEL = { work: "Work session", short: "Short break", long: "Long break" };
+-
+-async function loadState() {
+-  const stored = await browser.storage.local.get(POMODORO_KEY);
+-  return stored[POMODORO_KEY] || SolPomodoro.initial();
+-}
+-
+-async function saveState(state) {
+-  await browser.storage.local.set({ [POMODORO_KEY]: state });
+-  await browser.alarms.clear(POMODORO_ALARM);
+-  if (state.running) {
+-    browser.alarms.create(POMODORO_ALARM, { when: state.endsAt });
+-  }
+-}
+-
+-function notifyFinished(finished, state) {
+-  const message =
+-    finished === "work"
+-      ? `Work session finished. Next: ${PHASE_LABEL[state.phase].toLowerCase()}.`
+-      : `${PHASE_LABEL[finished]} finished. Ready for the next work session.`;
+-  browser.notifications.create("sol-pomodoro", {
+-    type: "basic",
+-    title: "Sol Timer",
+-    message,
+-    iconUrl: browser.runtime.getURL("icons/sol-tools.svg"),
+-  });
+-}
+-
+-// Ends the running phase when its time has passed (also after a restart).
+-async function settle(state, now) {
+-  const result = SolPomodoro.tick(state, now);
+-  if (result.finished) {
+-    notifyFinished(result.finished, result.state);
+-  }
+-  return result.state;
+-}
+-
+-browser.runtime.onMessage.addListener(message => {
+-  if (!message || typeof message.type !== "string" || !message.type.startsWith("pomodoro:")) {
+-    return undefined;
+-  }
+-  return (async () => {
+-    const now = Date.now();
+-    let state = await settle(await loadState(), now);
+-    switch (message.type) {
+-      case "pomodoro:start":
+-        state = SolPomodoro.start(state, now);
+-        break;
+-      case "pomodoro:pause":
+-        state = SolPomodoro.pause(state, now);
+-        break;
+-      case "pomodoro:reset":
+-        state = SolPomodoro.reset(state);
+-        break;
+-      case "pomodoro:skip":
+-        state = SolPomodoro.next(state);
+-        break;
+-      case "pomodoro:settings":
+-        state = SolPomodoro.applySettings(state, message.settings);
+-        break;
+-      case "pomodoro:get":
+-        break;
+-      default:
+-        return undefined;
+-    }
+-    await saveState(state);
+-    return state;
+-  })();
+-});
+-
+-browser.alarms.onAlarm.addListener(async alarm => {
+-  if (alarm.name === POMODORO_ALARM) {
+-    await saveState(await settle(await loadState(), Date.now()));
+-  }
+-});
+-
+-browser.runtime.onStartup.addListener(async () => {
+-  await saveState(await settle(await loadState(), Date.now()));
+-});
+diff --git a/browser/extensions/sol-tools/extension/icons/sol-tools.svg b/browser/extensions/sol-tools/extension/icons/sol-tools.svg
+deleted file mode 100644
+index c2798e07a..000000000
+--- a/browser/extensions/sol-tools/extension/icons/sol-tools.svg
++++ /dev/null
+@@ -1,9 +0,0 @@
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="context-fill #A89B8E" fill-opacity="context-fill-opacity">
+-  <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5"/>
+-  <rect x="9" y="1.5" width="5.5" height="5.5" rx="1.5"/>
+-  <rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5"/>
+-  <circle cx="11.75" cy="11.75" r="2.75"/>
+-</svg>
+diff --git a/browser/extensions/sol-tools/extension/lib/calc.js b/browser/extensions/sol-tools/extension/lib/calc.js
+deleted file mode 100644
+index 7bbcc003e..000000000
+--- a/browser/extensions/sol-tools/extension/lib/calc.js
++++ /dev/null
+@@ -1,170 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-/**
+- * Sol Tools - calculator. A small recursive-descent parser; never uses eval().
+- *
+- *   SolCalc.evaluate("2+3*4")  -> 14
+- *   Supports + - * / ^ %, parentheses, pi, e and the functions listed in FUNCS.
+- *   "," is accepted as the decimal separator.
+- */
+-"use strict";
+-
+-var SolCalc = (function () {
+-  const FUNCS = {
+-    sqrt: Math.sqrt,
+-    abs: Math.abs,
+-    sin: Math.sin,
+-    cos: Math.cos,
+-    tan: Math.tan,
+-    ln: Math.log,
+-    log: Math.log10,
+-    exp: Math.exp,
+-    round: Math.round,
+-    floor: Math.floor,
+-    ceil: Math.ceil,
+-  };
+-  const CONSTS = { pi: Math.PI, e: Math.E };
+-
+-  function tokenize(src) {
+-    const text = src.replace(/,/g, ".").replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-");
+-    const tokens = [];
+-    const re = /\s*(?:(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)|([a-z]+)|([-+*/^%()]))/giy;
+-    let pos = 0;
+-    while (pos < text.length) {
+-      re.lastIndex = pos;
+-      const m = re.exec(text);
+-      if (!m) {
+-        if (/^\s*$/.test(text.slice(pos))) {
+-          break;
+-        }
+-        throw new SyntaxError("Unexpected character: " + text.slice(pos).trim()[0]);
+-      }
+-      if (m[1] !== undefined) {
+-        tokens.push({ t: "num", v: parseFloat(m[1]) });
+-      } else if (m[2] !== undefined) {
+-        tokens.push({ t: "id", v: m[2].toLowerCase() });
+-      } else {
+-        tokens.push({ t: "op", v: m[3] });
+-      }
+-      pos = re.lastIndex;
+-    }
+-    return tokens;
+-  }
+-
+-  function evaluate(src) {
+-    const tokens = tokenize(String(src));
+-    if (!tokens.length) {
+-      throw new SyntaxError("Empty expression");
+-    }
+-    let i = 0;
+-    const peek = () => tokens[i];
+-    const isOp = v => peek() && peek().t === "op" && peek().v === v;
+-
+-    function expr() {
+-      let v = term();
+-      while (isOp("+") || isOp("-")) {
+-        const op = tokens[i++].v;
+-        const r = term();
+-        v = op === "+" ? v + r : v - r;
+-      }
+-      return v;
+-    }
+-    function term() {
+-      let v = unary();
+-      while (isOp("*") || isOp("/")) {
+-        const op = tokens[i++].v;
+-        const r = unary();
+-        if (op === "/" && r === 0) {
+-          throw new RangeError("Division by zero");
+-        }
+-        v = op === "*" ? v * r : v / r;
+-      }
+-      return v;
+-    }
+-    function unary() {
+-      if (isOp("-")) {
+-        i++;
+-        return -unary();
+-      }
+-      if (isOp("+")) {
+-        i++;
+-        return unary();
+-      }
+-      return power();
+-    }
+-    function power() {
+-      const base = postfix();
+-      if (isOp("^")) {
+-        i++;
+-        return Math.pow(base, unary()); // right-associative, allows 2^-1
+-      }
+-      return base;
+-    }
+-    function postfix() {
+-      let v = primary();
+-      while (isOp("%")) {
+-        i++;
+-        v /= 100;
+-      }
+-      return v;
+-    }
+-    function primary() {
+-      const tok = tokens[i++];
+-      if (!tok) {
+-        throw new SyntaxError("Unexpected end of expression");
+-      }
+-      if (tok.t === "num") {
+-        return tok.v;
+-      }
+-      if (tok.t === "id") {
+-        if (Object.prototype.hasOwnProperty.call(FUNCS, tok.v)) {
+-          if (!isOp("(")) {
+-            throw new SyntaxError(tok.v + " needs parentheses");
+-          }
+-          i++;
+-          const arg = expr();
+-          if (!isOp(")")) {
+-            throw new SyntaxError("Missing )");
+-          }
+-          i++;
+-          return FUNCS[tok.v](arg);
+-        }
+-        if (Object.prototype.hasOwnProperty.call(CONSTS, tok.v)) {
+-          return CONSTS[tok.v];
+-        }
+-        throw new SyntaxError("Unknown name: " + tok.v);
+-      }
+-      if (tok.v === "(") {
+-        const v = expr();
+-        if (!isOp(")")) {
+-          throw new SyntaxError("Missing )");
+-        }
+-        i++;
+-        return v;
+-      }
+-      throw new SyntaxError("Unexpected " + tok.v);
+-    }
+-
+-    const result = expr();
+-    if (i < tokens.length) {
+-      throw new SyntaxError("Unexpected " + tokens[i].v);
+-    }
+-    if (!Number.isFinite(result)) {
+-      throw new RangeError("Result is not a finite number");
+-    }
+-    return result;
+-  }
+-
+-  /** Rounds to 12 significant digits so 0.1 + 0.2 shows as 0.3. */
+-  function format(n) {
+-    return String(parseFloat(n.toPrecision(12)));
+-  }
+-
+-  return { evaluate, format };
+-})();
+-
+-if (typeof module !== "undefined" && module.exports) {
+-  module.exports = SolCalc;
+-}
+diff --git a/browser/extensions/sol-tools/extension/lib/password.js b/browser/extensions/sol-tools/extension/lib/password.js
+deleted file mode 100644
+index 218871329..000000000
+--- a/browser/extensions/sol-tools/extension/lib/password.js
++++ /dev/null
+@@ -1,95 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-/**
+- * Sol Tools - password generator. Uses crypto.getRandomValues with rejection
+- * sampling (no modulo bias) and guarantees one character of every enabled set.
+- */
+-"use strict";
+-
+-var SolPassword = (function () {
+-  const SETS = {
+-    lower: "abcdefghijklmnopqrstuvwxyz",
+-    upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+-    digits: "0123456789",
+-    symbols: "!@#$%^&*()-_=+[]{};:,.?/",
+-  };
+-  const AMBIGUOUS = "Il1O0";
+-  const MIN_LENGTH = 4;
+-  const MAX_LENGTH = 128;
+-
+-  function defaultRng(buffer) {
+-    globalThis.crypto.getRandomValues(buffer);
+-  }
+-
+-  function randomInt(max, rng) {
+-    const limit = Math.floor(0x100000000 / max) * max;
+-    const buf = new Uint32Array(1);
+-    let x;
+-    do {
+-      rng(buf);
+-      x = buf[0];
+-    } while (x >= limit);
+-    return x % max;
+-  }
+-
+-  function activeSets(opts) {
+-    const sets = [];
+-    for (const key of Object.keys(SETS)) {
+-      if (opts[key] === false) {
+-        continue;
+-      }
+-      let chars = SETS[key];
+-      if (opts.avoidAmbiguous) {
+-        chars = Array.from(chars).filter(c => !AMBIGUOUS.includes(c)).join("");
+-      }
+-      sets.push(chars);
+-    }
+-    return sets;
+-  }
+-
+-  /**
+-   * @param {object} [opts]
+-   * @param {number} [opts.length=20]
+-   * @param {boolean} [opts.lower=true]
+-   * @param {boolean} [opts.upper=true]
+-   * @param {boolean} [opts.digits=true]
+-   * @param {boolean} [opts.symbols=true]
+-   * @param {boolean} [opts.avoidAmbiguous=false]  Leaves out I l 1 O 0.
+-   * @param {function} [rng]  Fills a Uint32Array; for tests.
+-   */
+-  function generate(opts = {}, rng = defaultRng) {
+-    const length = opts.length === undefined ? 20 : opts.length;
+-    if (!Number.isInteger(length) || length < MIN_LENGTH || length > MAX_LENGTH) {
+-      throw new RangeError(`Length must be a whole number from ${MIN_LENGTH} to ${MAX_LENGTH}.`);
+-    }
+-    const sets = activeSets(opts);
+-    if (!sets.length) {
+-      throw new RangeError("Select at least one character type.");
+-    }
+-    const pool = sets.join("");
+-    const chars = sets.map(s => s[randomInt(s.length, rng)]);
+-    while (chars.length < length) {
+-      chars.push(pool[randomInt(pool.length, rng)]);
+-    }
+-    for (let i = chars.length - 1; i > 0; i--) {
+-      const j = randomInt(i + 1, rng);
+-      [chars[i], chars[j]] = [chars[j], chars[i]];
+-    }
+-    return chars.join("");
+-  }
+-
+-  /** Approximate strength in bits for the given options. */
+-  function entropyBits(opts = {}) {
+-    const length = opts.length === undefined ? 20 : opts.length;
+-    const pool = activeSets(opts).join("").length;
+-    return pool ? Math.round(length * Math.log2(pool)) : 0;
+-  }
+-
+-  return { generate, entropyBits, SETS, MIN_LENGTH, MAX_LENGTH };
+-})();
+-
+-if (typeof module !== "undefined" && module.exports) {
+-  module.exports = SolPassword;
+-}
+diff --git a/browser/extensions/sol-tools/extension/lib/pomodoro.js b/browser/extensions/sol-tools/extension/lib/pomodoro.js
+deleted file mode 100644
+index 472ba7def..000000000
+--- a/browser/extensions/sol-tools/extension/lib/pomodoro.js
++++ /dev/null
+@@ -1,104 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-/**
+- * Sol Tools - Pomodoro state machine. Pure functions over a plain state
+- * object so the background script can persist it and tests can drive it with
+- * fake clocks. Time is always passed in (milliseconds since the epoch).
+- */
+-"use strict";
+-
+-var SolPomodoro = (function () {
+-  const DEFAULT_SETTINGS = { work: 25, short: 5, long: 15, every: 4 };
+-
+-  // Out-of-range or non-numeric values fall back to the default.
+-  function clampInt(value, min, max, fallback) {
+-    const n = Math.round(Number(value));
+-    return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
+-  }
+-
+-  function clampMinutes(value, fallback) {
+-    return clampInt(value, 1, 180, fallback);
+-  }
+-
+-  function normalizeSettings(s = {}) {
+-    return {
+-      work: clampMinutes(s.work, DEFAULT_SETTINGS.work),
+-      short: clampMinutes(s.short, DEFAULT_SETTINGS.short),
+-      long: clampMinutes(s.long, DEFAULT_SETTINGS.long),
+-      every: clampInt(s.every, 2, 12, DEFAULT_SETTINGS.every),
+-    };
+-  }
+-
+-  function phaseMs(settings, phase) {
+-    return settings[phase] * 60000;
+-  }
+-
+-  /** phase: "work" | "short" | "long"; cycle: finished work sessions. */
+-  function initial(settings) {
+-    const s = normalizeSettings(settings);
+-    return { phase: "work", running: false, endsAt: null, remainingMs: phaseMs(s, "work"), cycle: 0, settings: s };
+-  }
+-
+-  function remaining(state, now) {
+-    return state.running ? Math.max(0, state.endsAt - now) : state.remainingMs;
+-  }
+-
+-  function start(state, now) {
+-    if (state.running) {
+-      return state;
+-    }
+-    return { ...state, running: true, endsAt: now + state.remainingMs };
+-  }
+-
+-  function pause(state, now) {
+-    if (!state.running) {
+-      return state;
+-    }
+-    return { ...state, running: false, endsAt: null, remainingMs: remaining(state, now) };
+-  }
+-
+-  function reset(state) {
+-    return initial(state.settings);
+-  }
+-
+-  /** Moves to the next phase, stopped and ready to start. */
+-  function next(state) {
+-    let phase;
+-    let cycle = state.cycle;
+-    if (state.phase === "work") {
+-      cycle += 1;
+-      phase = cycle % state.settings.every === 0 ? "long" : "short";
+-    } else {
+-      phase = "work";
+-    }
+-    return { ...state, phase, cycle, running: false, endsAt: null, remainingMs: phaseMs(state.settings, phase) };
+-  }
+-
+-  /**
+-   * Call on every alarm/tick. Returns { state, finished } where `finished` is
+-   * the phase that just ended (or null).
+-   */
+-  function tick(state, now) {
+-    if (state.running && now >= state.endsAt) {
+-      return { state: next(state), finished: state.phase };
+-    }
+-    return { state, finished: null };
+-  }
+-
+-  function applySettings(state, settings) {
+-    const s = normalizeSettings(settings);
+-    const fresh = { ...state, settings: s };
+-    if (!state.running) {
+-      fresh.remainingMs = phaseMs(s, state.phase);
+-    }
+-    return fresh;
+-  }
+-
+-  return { DEFAULT_SETTINGS, initial, remaining, start, pause, reset, next, tick, applySettings, normalizeSettings };
+-})();
+-
+-if (typeof module !== "undefined" && module.exports) {
+-  module.exports = SolPomodoro;
+-}
+diff --git a/browser/extensions/sol-tools/extension/lib/qr-render.js b/browser/extensions/sol-tools/extension/lib/qr-render.js
+deleted file mode 100644
+index 52d644671..000000000
+--- a/browser/extensions/sol-tools/extension/lib/qr-render.js
++++ /dev/null
+@@ -1,116 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-/**
+- * Draws a SolQR code to a canvas, optionally with the Sol mark on a plate in
+- * the bottom-right corner. Uses only basic Canvas 2D calls.
+- */
+-"use strict";
+-
+-var SolQRRender = (function () {
+-  const STYLES = {
+-    light: { bg: "#FBF7F2", fg: "#171310", core: "#171310", dot: "#171310" },
+-    dark: { bg: "#171310", fg: "#F5F7FA", core: "#F5F7FA", dot: "#FFC94A" },
+-  };
+-  const ORANGE = "#FF8A3D";
+-
+-  function roundedRect(ctx, x, y, w, h, r) {
+-    ctx.beginPath();
+-    ctx.moveTo(x + r, y);
+-    ctx.arcTo(x + w, y, x + w, y + h, r);
+-    ctx.arcTo(x + w, y + h, x, y + h, r);
+-    ctx.arcTo(x, y + h, x, y, r);
+-    ctx.arcTo(x, y, x + w, y, r);
+-    ctx.closePath();
+-  }
+-
+-  // The Sol mark (1024 spec): ring r=300 / width 112 with the gap at the
+-  // top-right, core r=138, dot at (+212, -212) r=48. `size` is the ring's
+-  // outer diameter (712 units).
+-  function drawMark(ctx, cx, cy, size, colors) {
+-    const k = size / 712;
+-    ctx.save();
+-    ctx.lineCap = "round";
+-    ctx.lineWidth = 112 * k;
+-    ctx.strokeStyle = ORANGE;
+-    ctx.beginPath();
+-    ctx.arc(cx, cy, 300 * k, (-15 * Math.PI) / 180, (285 * Math.PI) / 180, false);
+-    ctx.stroke();
+-    ctx.fillStyle = colors.core;
+-    ctx.beginPath();
+-    ctx.arc(cx, cy, 138 * k, 0, Math.PI * 2);
+-    ctx.fill();
+-    ctx.fillStyle = colors.dot;
+-    ctx.beginPath();
+-    ctx.arc(cx + 212 * k, cy - 212 * k, 48 * k, 0, Math.PI * 2);
+-    ctx.fill();
+-    ctx.restore();
+-  }
+-
+-  /** Side of the logo plate in modules. */
+-  function plateModules(size) {
+-    return Math.min(8, Math.max(5, Math.round(size * 0.17)));
+-  }
+-
+-  /**
+-   * @param {HTMLCanvasElement} canvas  Resized to `pixels` x `pixels`.
+-   * @param {object} qr                 Result of SolQR.encode().
+-   * @param {object} [opts]
+-   * @param {number} [opts.pixels=512]  Requested width and height. The canvas
+-   *   is rounded down to a whole number of pixels per module (crisper, and
+-   *   scanners read it more reliably).
+-   * @param {number} [opts.quiet=4]     Quiet zone in modules.
+-   * @param {"light"|"dark"} [opts.style="light"]
+-   * @param {boolean} [opts.logo=true]
+-   */
+-  function render(canvas, qr, opts = {}) {
+-    const pixels = opts.pixels || 512;
+-    const quiet = opts.quiet === undefined ? 4 : opts.quiet;
+-    const colors = STYLES[opts.style] || STYLES.light;
+-    const total = qr.size + 2 * quiet;
+-    const s = Math.max(1, Math.floor(pixels / total));
+-    const side0 = s * total;
+-    canvas.width = side0;
+-    canvas.height = side0;
+-    const ctx = canvas.getContext("2d");
+-    ctx.fillStyle = colors.bg;
+-    ctx.fillRect(0, 0, side0, side0);
+-    ctx.fillStyle = colors.fg;
+-    for (let y = 0; y < qr.size; y++) {
+-      let x = 0;
+-      while (x < qr.size) {
+-        if (!qr.get(x, y)) {
+-          x++;
+-          continue;
+-        }
+-        let end = x;
+-        while (end < qr.size && qr.get(end, y)) {
+-          end++;
+-        }
+-        const x0 = Math.round((quiet + x) * s);
+-        const x1 = Math.round((quiet + end) * s);
+-        const y0 = Math.round((quiet + y) * s);
+-        const y1 = Math.round((quiet + y + 1) * s);
+-        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+-        x = end;
+-      }
+-    }
+-    if (opts.logo !== false) {
+-      const p = opts.plateModules || plateModules(qr.size);
+-      const px = (quiet + qr.size - p) * s;
+-      const side = p * s;
+-      ctx.fillStyle = colors.bg;
+-      roundedRect(ctx, px, px, side, side, Math.min(6, s));
+-      ctx.fill();
+-      drawMark(ctx, px + side / 2, px + side / 2, side * 0.78, colors);
+-    }
+-    return canvas;
+-  }
+-
+-  return { render, drawMark, plateModules, STYLES };
+-})();
+-
+-if (typeof module !== "undefined" && module.exports) {
+-  module.exports = SolQRRender;
+-}
+diff --git a/browser/extensions/sol-tools/extension/lib/qr.js b/browser/extensions/sol-tools/extension/lib/qr.js
+deleted file mode 100644
+index 70da43f20..000000000
+--- a/browser/extensions/sol-tools/extension/lib/qr.js
++++ /dev/null
+@@ -1,425 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-/**
+- * Sol Tools - QR Code encoder (ISO/IEC 18004, byte mode, versions 1-40).
+- * No dependencies. Text is encoded as UTF-8.
+- *
+- *   const qr = SolQR.encode("https://example.com", "H");
+- *   qr.size            // modules per side
+- *   qr.get(x, y)       // true when the module is dark
+- *
+- * The block/alignment tables below come from the QR specification
+- * (Annex D and Table 9); tests/qr-test.js cross-checks the output against a
+- * reference implementation.
+- */
+-"use strict";
+-
+-var SolQR = (function () {
+-  // Error correction levels: index into RS_BLOCKS and the format-bit value.
+-  const ECL_INDEX = { L: 0, M: 1, Q: 2, H: 3 };
+-  const FORMAT_BITS = [1, 0, 3, 2];
+-
+-  const RS_BLOCKS = [[null,[1,26,19],[1,44,34],[1,70,55],[1,100,80],[1,134,108],[2,86,68],[2,98,78],[2,121,97],[2,146,116],[2,86,68,2,87,69],[4,101,81],[2,116,92,2,117,93],[4,133,107],[3,145,115,1,146,116],[5,109,87,1,110,88],[5,122,98,1,123,99],[1,135,107,5,136,108],[5,150,120,1,151,121],[3,141,113,4,142,114],[3,135,107,5,136,108],[4,144,116,4,145,117],[2,139,111,7,140,112],[4,151,121,5,152,122],[6,147,117,4,148,118],[8,132,106,4,133,107],[10,142,114,2,143,115],[8,152,122,4,153,123],[3,147,117,10,148,118],[7,146,116,7,147,117],[5,145,115,10,146,116],[13,145,115,3,146,116],[17,145,115],[17,145,115,1,146,116],[13,145,115,6,146,116],[12,151,121,7,152,122],[6,151,121,14,152,122],[17,152,122,4,153,123],[4,152,122,18,153,123],[20,147,117,4,148,118],[19,148,118,6,149,119]],[null,[1,26,16],[1,44,28],[1,70,44],[2,50,32],[2,67,43],[4,43,27],[4,49,31],[2,60,38,2,61,39],[3,58,36,2,59,37],[4,69,43,1,70,44],[1,80,50,4,81,51],[6,58,36,2,59,37],[8,59,37,1,60,38],[4,64,40,5,65,41],[5,65,41,5,66,42],[7,73,45,3,74,46],[10,74,46,1,75,47],[9,69,43,4,70,44],[3,70,44,11,71,45],[3,67,41,13,68,42],[17,68,42],[17,74,46],[4,75,47,14,76,48],[6,73,45,14,74,46],[8,75,47,13,76,48],[19,74,46,4,75,47],[22,73,45,3,74,46],[3,73,45,23,74,46],[21,73,45,7,74,46],[19,75,47,10,76,48],[2,74,46,29,75,47],[10,74,46,23,75,47],[14,74,46,21,75,47],[14,74,46,23,75,47],[12,75,47,26,76,48],[6,75,47,34,76,48],[29,74,46,14,75,47],[13,74,46,32,75,47],[40,75,47,7,76,48],[18,75,47,31,76,48]],[null,[1,26,13],[1,44,22],[2,35,17],[2,50,24],[2,33,15,2,34,16],[4,43,19],[2,32,14,4,33,15],[4,40,18,2,41,19],[4,36,16,4,37,17],[6,43,19,2,44,20],[4,50,22,4,51,23],[4,46,20,6,47,21],[8,44,20,4,45,21],[11,36,16,5,37,17],[5,54,24,7,55,25],[15,43,19,2,44,20],[1,50,22,15,51,23],[17,50,22,1,51,23],[17,47,21,4,48,22],[15,54,24,5,55,25],[17,50,22,6,51,23],[7,54,24,16,55,25],[11,54,24,14,55,25],[11,54,24,16,55,25],[7,54,24,22,55,25],[28,50,22,6,51,23],[8,53,23,26,54,24],[4,54,24,31,55,25],[1,53,23,37,54,24],[15,54,24,25,55,25],[42,54,24,1,55,25],[10,54,24,35,55,25],[29,54,24,19,55,25],[44,54,24,7,55,25],[39,54,24,14,55,25],[46,54,24,10,55,25],[49,54,24,10,55,25],[48,54,24,14,55,25],[43,54,24,22,55,25],[34,54,24,34,55,25]],[null,[1,26,9],[1,44,16],[2,35,13],[4,25,9],[2,33,11,2,34,12],[4,43,15],[4,39,13,1,40,14],[4,40,14,2,41,15],[4,36,12,4,37,13],[6,43,15,2,44,16],[3,36,12,8,37,13],[7,42,14,4,43,15],[12,33,11,4,34,12],[11,36,12,5,37,13],[11,36,12,7,37,13],[3,45,15,13,46,16],[2,42,14,17,43,15],[2,42,14,19,43,15],[9,39,13,16,40,14],[15,43,15,10,44,16],[19,46,16,6,47,17],[34,37,13],[16,45,15,14,46,16],[30,46,16,2,47,17],[22,45,15,13,46,16],[33,46,16,4,47,17],[12,45,15,28,46,16],[11,45,15,31,46,16],[19,45,15,26,46,16],[23,45,15,25,46,16],[23,45,15,28,46,16],[19,45,15,35,46,16],[11,45,15,46,46,16],[59,46,16,1,47,17],[22,45,15,41,46,16],[2,45,15,64,46,16],[24,45,15,46,46,16],[42,45,15,32,46,16],[10,45,15,67,46,16],[20,45,15,61,46,16]]];
+-const ALIGNMENT = [null,[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]];
+-  // RS_BLOCKS[ecl][version] is a flat list of (blockCount, totalCodewords,
+-  // dataCodewords) groups. ALIGNMENT[version] lists alignment pattern centers.
+-
+-  // ---- GF(256) / Reed-Solomon -------------------------------------------
+-  const EXP = new Uint8Array(512);
+-  const LOG = new Uint8Array(256);
+-  (function initGalois() {
+-    let x = 1;
+-    for (let i = 0; i < 255; i++) {
+-      EXP[i] = x;
+-      LOG[x] = i;
+-      x <<= 1;
+-      if (x & 0x100) {
+-        x ^= 0x11d;
+-      }
+-    }
+-    for (let i = 255; i < 512; i++) {
+-      EXP[i] = EXP[i - 255];
+-    }
+-  })();
+-
+-  function gfMul(a, b) {
+-    return a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]];
+-  }
+-
+-  const generatorCache = new Map();
+-  function generator(degree) {
+-    let g = generatorCache.get(degree);
+-    if (g) {
+-      return g;
+-    }
+-    g = [1];
+-    for (let i = 0; i < degree; i++) {
+-      const next = new Array(g.length + 1).fill(0);
+-      for (let j = 0; j < g.length; j++) {
+-        next[j] ^= g[j];
+-        next[j + 1] ^= gfMul(g[j], EXP[i]);
+-      }
+-      g = next;
+-    }
+-    generatorCache.set(degree, g);
+-    return g;
+-  }
+-
+-  function remainder(data, gen) {
+-    const degree = gen.length - 1;
+-    const rem = new Array(degree).fill(0);
+-    for (const byte of data) {
+-      const factor = byte ^ rem.shift();
+-      rem.push(0);
+-      for (let i = 0; i < degree; i++) {
+-        rem[i] ^= gfMul(gen[i + 1], factor);
+-      }
+-    }
+-    return rem;
+-  }
+-
+-  // ---- Capacity ----------------------------------------------------------
+-  function dataCodewords(version, ecl) {
+-    const groups = RS_BLOCKS[ecl][version];
+-    let total = 0;
+-    for (let i = 0; i < groups.length; i += 3) {
+-      total += groups[i] * groups[i + 2];
+-    }
+-    return total;
+-  }
+-
+-  function charCountBits(version) {
+-    return version <= 9 ? 8 : 16;
+-  }
+-
+-  function utf8(text) {
+-    return Array.from(new TextEncoder().encode(text));
+-  }
+-
+-  // ---- Bit stream ----------------------------------------------------------
+-  function buildDataCodewords(bytes, version, ecl) {
+-    const bits = [];
+-    const put = (value, length) => {
+-      for (let i = length - 1; i >= 0; i--) {
+-        bits.push((value >>> i) & 1);
+-      }
+-    };
+-    put(0b0100, 4); // byte mode
+-    put(bytes.length, charCountBits(version));
+-    for (const b of bytes) {
+-      put(b, 8);
+-    }
+-    const capacityBits = dataCodewords(version, ecl) * 8;
+-    put(0, Math.min(4, capacityBits - bits.length)); // terminator
+-    while (bits.length % 8) {
+-      bits.push(0);
+-    }
+-    const out = [];
+-    for (let i = 0; i < bits.length; i += 8) {
+-      let v = 0;
+-      for (let j = 0; j < 8; j++) {
+-        v = (v << 1) | bits[i + j];
+-      }
+-      out.push(v);
+-    }
+-    for (let pad = 0xec; out.length < capacityBits / 8; pad ^= 0xec ^ 0x11) {
+-      out.push(pad);
+-    }
+-    return out;
+-  }
+-
+-  function interleave(data, version, ecl) {
+-    const groups = RS_BLOCKS[ecl][version];
+-    const blocks = [];
+-    let offset = 0;
+-    for (let g = 0; g < groups.length; g += 3) {
+-      const [count, total, dataLen] = [groups[g], groups[g + 1], groups[g + 2]];
+-      const gen = generator(total - dataLen);
+-      for (let i = 0; i < count; i++) {
+-        const d = data.slice(offset, offset + dataLen);
+-        offset += dataLen;
+-        blocks.push({ d, ec: remainder(d, gen) });
+-      }
+-    }
+-    const out = [];
+-    const maxData = Math.max(...blocks.map(b => b.d.length));
+-    for (let i = 0; i < maxData; i++) {
+-      for (const b of blocks) {
+-        if (i < b.d.length) {
+-          out.push(b.d[i]);
+-        }
+-      }
+-    }
+-    const maxEc = Math.max(...blocks.map(b => b.ec.length));
+-    for (let i = 0; i < maxEc; i++) {
+-      for (const b of blocks) {
+-        out.push(b.ec[i]);
+-      }
+-    }
+-    return out;
+-  }
+-
+-  // ---- Matrix --------------------------------------------------------------
+-  const MASKS = [
+-    (x, y) => (x + y) % 2 === 0,
+-    (x, y) => y % 2 === 0,
+-    (x, y) => x % 3 === 0,
+-    (x, y) => (x + y) % 3 === 0,
+-    (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0,
+-    (x, y) => ((x * y) % 2) + ((x * y) % 3) === 0,
+-    (x, y) => (((x * y) % 2) + ((x * y) % 3)) % 2 === 0,
+-    (x, y) => (((x + y) % 2) + ((x * y) % 3)) % 2 === 0,
+-  ];
+-
+-  class Matrix {
+-    constructor(version) {
+-      this.version = version;
+-      this.size = version * 4 + 17;
+-      this.cells = new Uint8Array(this.size * this.size);
+-      this.fixed = new Uint8Array(this.size * this.size);
+-    }
+-
+-    setFunction(x, y, dark) {
+-      this.cells[y * this.size + x] = dark ? 1 : 0;
+-      this.fixed[y * this.size + x] = 1;
+-    }
+-
+-    drawFunctionPatterns() {
+-      const size = this.size;
+-      for (let i = 0; i < size; i++) {
+-        this.setFunction(6, i, i % 2 === 0);
+-        this.setFunction(i, 6, i % 2 === 0);
+-      }
+-      for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]]) {
+-        for (let dy = -4; dy <= 4; dy++) {
+-          for (let dx = -4; dx <= 4; dx++) {
+-            const x = cx + dx;
+-            const y = cy + dy;
+-            if (x >= 0 && x < size && y >= 0 && y < size) {
+-              const dist = Math.max(Math.abs(dx), Math.abs(dy));
+-              this.setFunction(x, y, dist !== 2 && dist !== 4);
+-            }
+-          }
+-        }
+-      }
+-      const pos = ALIGNMENT[this.version];
+-      const last = pos.length - 1;
+-      for (let i = 0; i < pos.length; i++) {
+-        for (let j = 0; j < pos.length; j++) {
+-          if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) {
+-            continue; // would overlap a finder pattern
+-          }
+-          for (let dy = -2; dy <= 2; dy++) {
+-            for (let dx = -2; dx <= 2; dx++) {
+-              this.setFunction(pos[i] + dx, pos[j] + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+-            }
+-          }
+-        }
+-      }
+-      this.drawFormat(0); // reserves the format areas
+-      this.drawVersion();
+-    }
+-
+-    drawFormat(mask, ecl) {
+-      const size = this.size;
+-      const data = (FORMAT_BITS[this.ecl === undefined ? 0 : this.ecl] << 3) | mask;
+-      let rem = data;
+-      for (let i = 0; i < 10; i++) {
+-        rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+-      }
+-      const bits = ((data << 10) | rem) ^ 0x5412;
+-      const bit = i => ((bits >>> i) & 1) !== 0;
+-      for (let i = 0; i <= 5; i++) {
+-        this.setFunction(8, i, bit(i));
+-      }
+-      this.setFunction(8, 7, bit(6));
+-      this.setFunction(8, 8, bit(7));
+-      this.setFunction(7, 8, bit(8));
+-      for (let i = 9; i < 15; i++) {
+-        this.setFunction(14 - i, 8, bit(i));
+-      }
+-      for (let i = 0; i < 8; i++) {
+-        this.setFunction(size - 1 - i, 8, bit(i));
+-      }
+-      for (let i = 8; i < 15; i++) {
+-        this.setFunction(8, size - 15 + i, bit(i));
+-      }
+-      this.setFunction(8, size - 8, true); // the always-dark module
+-    }
+-
+-    drawVersion() {
+-      if (this.version < 7) {
+-        return;
+-      }
+-      let rem = this.version;
+-      for (let i = 0; i < 12; i++) {
+-        rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
+-      }
+-      const bits = (this.version << 12) | rem;
+-      for (let i = 0; i < 18; i++) {
+-        const dark = ((bits >>> i) & 1) !== 0;
+-        const a = this.size - 11 + (i % 3);
+-        const b = Math.floor(i / 3);
+-        this.setFunction(a, b, dark);
+-        this.setFunction(b, a, dark);
+-      }
+-    }
+-
+-    placeCodewords(codewords) {
+-      const size = this.size;
+-      const totalBits = codewords.length * 8;
+-      let i = 0;
+-      for (let right = size - 1; right >= 1; right -= 2) {
+-        if (right === 6) {
+-          right = 5;
+-        }
+-        for (let vert = 0; vert < size; vert++) {
+-          for (let j = 0; j < 2; j++) {
+-            const x = right - j;
+-            const upward = ((right + 1) & 2) === 0;
+-            const y = upward ? size - 1 - vert : vert;
+-            if (!this.fixed[y * size + x] && i < totalBits) {
+-              this.cells[y * size + x] = (codewords[i >>> 3] >>> (7 - (i & 7))) & 1;
+-              i++;
+-            }
+-          }
+-        }
+-      }
+-    }
+-
+-    applyMask(mask) {
+-      const size = this.size;
+-      for (let y = 0; y < size; y++) {
+-        for (let x = 0; x < size; x++) {
+-          if (!this.fixed[y * size + x] && MASKS[mask](x, y)) {
+-            this.cells[y * size + x] ^= 1;
+-          }
+-        }
+-      }
+-    }
+-
+-    penalty() {
+-      const size = this.size;
+-      const c = this.cells;
+-      let score = 0;
+-      // N1: runs of 5 or more same-colored modules, rows and columns.
+-      for (let a = 0; a < size; a++) {
+-        for (const vertical of [false, true]) {
+-          let run = 1;
+-          for (let b = 1; b <= size; b++) {
+-            const same = b < size &&
+-              (vertical ? c[b * size + a] === c[(b - 1) * size + a] : c[a * size + b] === c[a * size + b - 1]);
+-            if (same) {
+-              run++;
+-            } else {
+-              if (run >= 5) {
+-                score += run - 2;
+-              }
+-              run = 1;
+-            }
+-          }
+-        }
+-      }
+-      // N2: 2x2 blocks of one color.
+-      for (let y = 0; y < size - 1; y++) {
+-        for (let x = 0; x < size - 1; x++) {
+-          const v = c[y * size + x];
+-          if (v === c[y * size + x + 1] && v === c[(y + 1) * size + x] && v === c[(y + 1) * size + x + 1]) {
+-            score += 3;
+-          }
+-        }
+-      }
+-      // N3: finder-like 1:1:3:1:1 patterns with four light modules on a side.
+-      const A = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+-      const B = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];
+-      for (let a = 0; a < size; a++) {
+-        for (const vertical of [false, true]) {
+-          for (let b = 0; b + 11 <= size; b++) {
+-            let matchA = true;
+-            let matchB = true;
+-            for (let k = 0; k < 11 && (matchA || matchB); k++) {
+-              const v = vertical ? c[(b + k) * size + a] : c[a * size + b + k];
+-              matchA = matchA && v === A[k];
+-              matchB = matchB && v === B[k];
+-            }
+-            score += (matchA ? 40 : 0) + (matchB ? 40 : 0);
+-          }
+-        }
+-      }
+-      // N4: balance of dark and light modules.
+-      let dark = 0;
+-      for (let i = 0; i < c.length; i++) {
+-        dark += c[i];
+-      }
+-      score += Math.floor(Math.abs(dark * 20 - c.length * 10) / c.length) * 10;
+-      return score;
+-    }
+-  }
+-
+-  // ---- Public API ------------------------------------------------------------
+-  /**
+-   * @param {string} text
+-   * @param {"L"|"M"|"Q"|"H"} level  Error correction level, default "M".
+-   * @param {number} [forceMask]     0-7; mainly for tests.
+-   * @param {number} [minVersion]    1-40; mainly for tests.
+-   */
+-  function encode(text, level = "M", forceMask, minVersion = 1) {
+-    const ecl = ECL_INDEX[level];
+-    if (ecl === undefined) {
+-      throw new RangeError("Unknown error correction level: " + level);
+-    }
+-    const bytes = utf8(String(text));
+-    let version = minVersion;
+-    while (
+-      version <= 40 &&
+-      4 + charCountBits(version) + bytes.length * 8 > dataCodewords(version, ecl) * 8
+-    ) {
+-      version++;
+-    }
+-    if (version > 40) {
+-      throw new RangeError("Text is too long for a QR code at level " + level);
+-    }
+-    const codewords = interleave(buildDataCodewords(bytes, version, ecl), version, ecl);
+-
+-    const m = new Matrix(version);
+-    m.ecl = ecl;
+-    m.drawFunctionPatterns();
+-    m.placeCodewords(codewords);
+-
+-    let best = forceMask;
+-    if (best === undefined) {
+-      let bestScore = Infinity;
+-      for (let mask = 0; mask < 8; mask++) {
+-        m.applyMask(mask);
+-        m.drawFormat(mask);
+-        const score = m.penalty();
+-        if (score < bestScore) {
+-          bestScore = score;
+-          best = mask;
+-        }
+-        m.applyMask(mask); // undo
+-      }
+-    }
+-    m.applyMask(best);
+-    m.drawFormat(best);
+-
+-    return {
+-      version,
+-      size: m.size,
+-      level,
+-      mask: best,
+-      modules: m.cells,
+-      get(x, y) {
+-        return x >= 0 && y >= 0 && x < m.size && y < m.size && m.cells[y * m.size + x] === 1;
+-      },
+-    };
+-  }
+-
+-  return { encode };
+-})();
+-
+-if (typeof module !== "undefined" && module.exports) {
+-  module.exports = SolQR;
+-}
+diff --git a/browser/extensions/sol-tools/extension/lib/settings.js b/browser/extensions/sol-tools/extension/lib/settings.js
+deleted file mode 100644
+index 7a272d5cf..000000000
+--- a/browser/extensions/sol-tools/extension/lib/settings.js
++++ /dev/null
+@@ -1,79 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-/**
+- * Sol settings (stored in storage.local under "sol-settings"): which Sol Tools
+- * are shown and the defaults of the QR generator. normalize() accepts anything
+- * (including missing or damaged data) and always returns a valid object.
+- */
+-"use strict";
+-
+-var SolSettings = (function () {
+-  const KEY = "sol-settings";
+-  const TOOLS = [
+-    ["qr", "QR code"],
+-    ["password", "Passwords"],
+-    ["calc", "Calculator"],
+-    ["units", "Units"],
+-    ["notes", "Notes"],
+-    ["timer", "Timer"],
+-  ];
+-  const QR_LEVELS = ["L", "M", "Q", "H"];
+-  const QR_SIZES = [256, 512, 1024];
+-  const QR_STYLES = ["light", "dark"];
+-
+-  function defaults() {
+-    const tools = {};
+-    for (const [id] of TOOLS) {
+-      tools[id] = true;
+-    }
+-    return { tools, qr: { level: "H", size: 512, style: "light", logo: true } };
+-  }
+-
+-  const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+-
+-  function normalize(raw) {
+-    const s = defaults();
+-    const r = raw && typeof raw === "object" ? raw : {};
+-    if (r.tools && typeof r.tools === "object") {
+-      for (const [id] of TOOLS) {
+-        if (own(r.tools, id) && typeof r.tools[id] === "boolean") {
+-          s.tools[id] = r.tools[id];
+-        }
+-      }
+-    }
+-    if (!TOOLS.some(([id]) => s.tools[id])) {
+-      s.tools.qr = true; // at least one tool must stay available
+-    }
+-    const q = r.qr && typeof r.qr === "object" ? r.qr : {};
+-    if (own(q, "level") && QR_LEVELS.includes(q.level)) {
+-      s.qr.level = q.level;
+-    }
+-    if (own(q, "size") && QR_SIZES.includes(Number(q.size))) {
+-      s.qr.size = Number(q.size);
+-    }
+-    if (own(q, "style") && QR_STYLES.includes(q.style)) {
+-      s.qr.style = q.style;
+-    }
+-    if (own(q, "logo") && typeof q.logo === "boolean") {
+-      s.qr.logo = q.logo;
+-    }
+-    return s;
+-  }
+-
+-  async function load() {
+-    const stored = await browser.storage.local.get(KEY);
+-    return normalize(stored[KEY]);
+-  }
+-
+-  function save(settings) {
+-    return browser.storage.local.set({ [KEY]: normalize(settings) });
+-  }
+-
+-  return { KEY, TOOLS, QR_LEVELS, QR_SIZES, QR_STYLES, defaults, normalize, load, save };
+-})();
+-
+-if (typeof module !== "undefined" && module.exports) {
+-  module.exports = SolSettings;
+-}
+diff --git a/browser/extensions/sol-tools/extension/lib/units.js b/browser/extensions/sol-tools/extension/lib/units.js
+deleted file mode 100644
+index 5b444e7c0..000000000
+--- a/browser/extensions/sol-tools/extension/lib/units.js
++++ /dev/null
+@@ -1,132 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-/**
+- * Sol Tools - unit converter. Every unit has a factor to the category's base
+- * unit; temperature uses explicit functions.
+- */
+-"use strict";
+-
+-var SolUnits = (function () {
+-  const CATEGORIES = {
+-    length: {
+-      label: "Length",
+-      units: {
+-        mm: ["Millimeter", 0.001],
+-        cm: ["Centimeter", 0.01],
+-        m: ["Meter", 1],
+-        km: ["Kilometer", 1000],
+-        in: ["Inch", 0.0254],
+-        ft: ["Foot", 0.3048],
+-        yd: ["Yard", 0.9144],
+-        mi: ["Mile", 1609.344],
+-      },
+-    },
+-    mass: {
+-      label: "Mass",
+-      units: {
+-        mg: ["Milligram", 1e-6],
+-        g: ["Gram", 0.001],
+-        kg: ["Kilogram", 1],
+-        t: ["Tonne", 1000],
+-        oz: ["Ounce", 0.028349523125],
+-        lb: ["Pound", 0.45359237],
+-      },
+-    },
+-    temperature: {
+-      label: "Temperature",
+-      units: { c: ["Celsius", null], f: ["Fahrenheit", null], k: ["Kelvin", null] },
+-    },
+-    volume: {
+-      label: "Volume",
+-      units: {
+-        ml: ["Milliliter", 0.001],
+-        l: ["Liter", 1],
+-        tsp: ["Teaspoon (US)", 0.00492892159375],
+-        tbsp: ["Tablespoon (US)", 0.01478676478125],
+-        cup: ["Cup (US)", 0.2365882365],
+-        floz: ["Fluid ounce (US)", 0.0295735295625],
+-        gal: ["Gallon (US)", 3.785411784],
+-      },
+-    },
+-    speed: {
+-      label: "Speed",
+-      units: {
+-        ms: ["Meter/second", 1],
+-        kmh: ["Kilometer/hour", 1 / 3.6],
+-        mph: ["Mile/hour", 0.44704],
+-        kn: ["Knot", 1852 / 3600],
+-      },
+-    },
+-    area: {
+-      label: "Area",
+-      units: {
+-        cm2: ["Square centimeter", 0.0001],
+-        m2: ["Square meter", 1],
+-        ha: ["Hectare", 10000],
+-        km2: ["Square kilometer", 1e6],
+-        ft2: ["Square foot", 0.09290304],
+-        ac: ["Acre", 4046.8564224],
+-      },
+-    },
+-    data: {
+-      label: "Data",
+-      units: {
+-        B: ["Byte", 1],
+-        kB: ["Kilobyte (1000)", 1e3],
+-        MB: ["Megabyte (1000²)", 1e6],
+-        GB: ["Gigabyte (1000³)", 1e9],
+-        TB: ["Terabyte (1000⁴)", 1e12],
+-        KiB: ["Kibibyte (1024)", 1024],
+-        MiB: ["Mebibyte (1024²)", 1048576],
+-        GiB: ["Gibibyte (1024³)", 1073741824],
+-      },
+-    },
+-    time: {
+-      label: "Time",
+-      units: {
+-        s: ["Second", 1],
+-        min: ["Minute", 60],
+-        h: ["Hour", 3600],
+-        d: ["Day", 86400],
+-        wk: ["Week", 604800],
+-      },
+-    },
+-  };
+-
+-  const TEMP_TO_C = { c: v => v, f: v => ((v - 32) * 5) / 9, k: v => v - 273.15 };
+-  const TEMP_FROM_C = { c: v => v, f: v => (v * 9) / 5 + 32, k: v => v + 273.15 };
+-
+-  /** [{id, label, units: [{id, label}]}] for building the UI. */
+-  function list() {
+-    return Object.keys(CATEGORIES).map(id => ({
+-      id,
+-      label: CATEGORIES[id].label,
+-      units: Object.keys(CATEGORIES[id].units).map(u => ({ id: u, label: CATEGORIES[id].units[u][0] })),
+-    }));
+-  }
+-
+-  function convert(category, from, to, value) {
+-    const cat = CATEGORIES[category];
+-    if (!cat) {
+-      throw new RangeError("Unknown category: " + category);
+-    }
+-    if (!(from in cat.units) || !(to in cat.units)) {
+-      throw new RangeError("Unknown unit for " + category);
+-    }
+-    if (!Number.isFinite(value)) {
+-      throw new RangeError("Value is not a number");
+-    }
+-    if (category === "temperature") {
+-      return TEMP_FROM_C[to](TEMP_TO_C[from](value));
+-    }
+-    return (value * cat.units[from][1]) / cat.units[to][1];
+-  }
+-
+-  return { list, convert };
+-})();
+-
+-if (typeof module !== "undefined" && module.exports) {
+-  module.exports = SolUnits;
+-}
+diff --git a/browser/extensions/sol-tools/extension/manifest.json b/browser/extensions/sol-tools/extension/manifest.json
+deleted file mode 100644
+index 910c194b4..000000000
+--- a/browser/extensions/sol-tools/extension/manifest.json
++++ /dev/null
+@@ -1,41 +0,0 @@
+-{
+-  "manifest_version": 2,
+-  "name": "Sol Tools",
+-  "description": "Small everyday tools in the sidebar: QR codes, passwords, calculator, unit converter, notes and a Pomodoro timer.",
+-  "version": "1.0.0",
+-  "browser_specific_settings": {
+-    "gecko": {
+-      "id": "sol-tools@sol-browser",
+-      "strict_min_version": "128.0"
+-    }
+-  },
+-  "icons": {
+-    "48": "icons/sol-tools.svg"
+-  },
+-  "permissions": [
+-    "alarms",
+-    "clipboardWrite",
+-    "downloads",
+-    "notifications",
+-    "storage",
+-    "tabs"
+-  ],
+-  "background": {
+-    "scripts": [
+-      "lib/pomodoro.js",
+-      "background.js"
+-    ],
+-    "persistent": false
+-  },
+-  "sidebar_action": {
+-    "default_title": "Sol Tools",
+-    "default_panel": "sidebar/sidebar.html",
+-    "default_icon": "icons/sol-tools.svg",
+-    "browser_style": false,
+-    "open_at_install": false
+-  },
+-  "options_ui": {
+-    "page": "settings/settings.html",
+-    "open_in_tab": true
+-  }
+-}
+diff --git a/browser/extensions/sol-tools/extension/settings/settings.css b/browser/extensions/sol-tools/extension/settings/settings.css
+deleted file mode 100644
+index 581500f10..000000000
+--- a/browser/extensions/sol-tools/extension/settings/settings.css
++++ /dev/null
+@@ -1,155 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-:root {
+-  color-scheme: light dark;
+-  --bg: #fbf7f2;
+-  --surface: #f1eae2;
+-  --border: #ddd2c5;
+-  --text: #171310;
+-  --muted: #7a6d61;
+-  --accent: #e8691a;
+-  --accent-text: #ffffff;
+-}
+-
+-@media (prefers-color-scheme: dark) {
+-  :root {
+-    --bg: #171310;
+-    --surface: #211b16;
+-    --border: #3a3028;
+-    --text: #f5f7fa;
+-    --muted: #a89b8e;
+-    --accent: #ff8a3d;
+-    --accent-text: #171310;
+-  }
+-}
+-
+-body {
+-  margin: 0;
+-  background: var(--bg);
+-  color: var(--text);
+-  font: 14px/1.5 system-ui, "Segoe UI", sans-serif;
+-}
+-
+-main {
+-  max-width: 640px;
+-  margin: 0 auto;
+-  padding: 24px 16px;
+-}
+-
+-h1 {
+-  font-size: 20px;
+-}
+-
+-h2 {
+-  margin: 24px 0 4px;
+-  font-size: 15px;
+-}
+-
+-.muted {
+-  margin: 0 0 8px;
+-  color: var(--muted);
+-}
+-
+-textarea {
+-  box-sizing: border-box;
+-  width: 100%;
+-  padding: 8px;
+-  border: 1px solid var(--border);
+-  border-radius: 6px;
+-  background: var(--surface);
+-  color: var(--text);
+-  font: 13px/1.4 ui-monospace, Consolas, monospace;
+-}
+-
+-textarea:focus-visible,
+-button:focus-visible {
+-  outline: 2px solid var(--accent);
+-  outline-offset: 1px;
+-}
+-
+-.actions {
+-  display: flex;
+-  align-items: center;
+-  gap: 12px;
+-  margin-top: 12px;
+-}
+-
+-button.primary {
+-  padding: 6px 14px;
+-  border: 1px solid var(--accent);
+-  border-radius: 6px;
+-  background: var(--accent);
+-  color: var(--accent-text);
+-  font: inherit;
+-  font-weight: 600;
+-  cursor: pointer;
+-}
+-
+-button.link {
+-  padding: 0;
+-  border: 0;
+-  background: none;
+-  color: var(--accent);
+-  font: inherit;
+-  text-decoration: underline;
+-  cursor: pointer;
+-}
+-
+-.top {
+-  padding-inline-start: 20px;
+-  font-variant-numeric: tabular-nums;
+-}
+-
+-section {
+-  margin-top: 8px;
+-}
+-
+-.checks,
+-.grid {
+-  display: grid;
+-  gap: 6px;
+-}
+-
+-.grid {
+-  grid-template-columns: max-content 1fr;
+-  align-items: center;
+-  gap: 8px 12px;
+-}
+-
+-.check {
+-  display: flex;
+-  align-items: center;
+-  gap: 8px;
+-  margin: 6px 0;
+-}
+-
+-input[type="checkbox"] {
+-  accent-color: var(--accent);
+-}
+-
+-select {
+-  padding: 5px 8px;
+-  border: 1px solid var(--border);
+-  border-radius: 6px;
+-  background: var(--surface);
+-  color: var(--text);
+-  font: inherit;
+-}
+-
+-.info {
+-  display: grid;
+-  grid-template-columns: max-content 1fr;
+-  gap: 4px 16px;
+-  margin: 0 0 8px;
+-}
+-
+-.info dd {
+-  margin: 0;
+-  font-weight: 600;
+-}
+-
+-a {
+-  color: var(--accent);
+-}
+diff --git a/browser/extensions/sol-tools/extension/settings/settings.html b/browser/extensions/sol-tools/extension/settings/settings.html
+deleted file mode 100644
+index ac05e1442..000000000
+--- a/browser/extensions/sol-tools/extension/settings/settings.html
++++ /dev/null
+@@ -1,71 +0,0 @@
+-<!DOCTYPE html>
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-<html lang="en">
+-  <head>
+-    <meta charset="utf-8" />
+-    <title>Sol settings</title>
+-    <link rel="stylesheet" href="settings.css" />
+-  </head>
+-  <body>
+-    <main>
+-      <h1>Sol settings</h1>
+-      <p class="muted">Changes are saved automatically.</p>
+-
+-      <section>
+-        <h2>Sol Tools</h2>
+-        <p class="muted">Choose which tools appear in the Sol Tools sidebar. At least one stays on.</p>
+-        <div id="tools" class="checks"></div>
+-      </section>
+-
+-      <section>
+-        <h2>QR code generator</h2>
+-        <p class="muted">Defaults used when the QR panel opens.</p>
+-        <div class="grid">
+-          <label for="qr-level">Error correction</label>
+-          <select id="qr-level">
+-            <option value="L">Low (7 %)</option>
+-            <option value="M">Medium (15 %)</option>
+-            <option value="Q">Quartile (25 %)</option>
+-            <option value="H">High (30 %)</option>
+-          </select>
+-          <label for="qr-size">PNG size</label>
+-          <select id="qr-size">
+-            <option value="256">256 px</option>
+-            <option value="512">512 px</option>
+-            <option value="1024">1024 px</option>
+-          </select>
+-          <label for="qr-style">Style</label>
+-          <select id="qr-style">
+-            <option value="light">Light</option>
+-            <option value="dark">Dark (inverted, not read by some scanners)</option>
+-          </select>
+-        </div>
+-        <label class="check"><input type="checkbox" id="qr-logo" /> Sol logo in the bottom-right corner</label>
+-      </section>
+-
+-      <section>
+-        <h2>Ad and tracker blocking</h2>
+-        <label class="check"><input type="checkbox" id="adblock-enabled" /> Block ads and trackers</label>
+-        <p id="adblock-status" class="muted" role="status"></p>
+-        <p class="muted">Domain list, whitelist and statistics: Add-ons and themes → Sol Ad Block → Preferences. A single site can be paused from the toolbar button.</p>
+-      </section>
+-
+-      <section>
+-        <h2>Browser</h2>
+-        <dl class="info">
+-          <dt>Name</dt><dd>Sol</dd>
+-          <dt>Tagline</dt><dd>Light for the web.</dd>
+-        </dl>
+-        <p class="muted">The name is part of the browser build and cannot be changed here. The welcome page opens on the first run: <a href="about:sol" target="_blank" rel="noopener">about:sol</a>.</p>
+-        <p class="muted">Wallpaper: choose <em>Sol Waves Dark</em> or <em>Sol Waves Light</em> under Add-ons and themes → Themes.</p>
+-      </section>
+-
+-      <button type="button" id="reset" class="link">Reset Sol Tools settings to defaults</button>
+-      <p id="status" class="muted" role="status" aria-live="polite"></p>
+-    </main>
+-    <script src="../lib/settings.js"></script>
+-    <script src="settings.js"></script>
+-  </body>
+-</html>
+diff --git a/browser/extensions/sol-tools/extension/settings/settings.js b/browser/extensions/sol-tools/extension/settings/settings.js
+deleted file mode 100644
+index bdf67e39b..000000000
+--- a/browser/extensions/sol-tools/extension/settings/settings.js
++++ /dev/null
+@@ -1,85 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-"use strict";
+-
+-(async function () {
+-  const $ = id => document.getElementById(id);
+-  const ADBLOCK_ID = "sol-adblock@sol-browser";
+-  let settings = await SolSettings.load();
+-  let statusTimer = 0;
+-
+-  function say(message) {
+-    $("status").textContent = message;
+-    clearTimeout(statusTimer);
+-    statusTimer = setTimeout(() => ($("status").textContent = ""), 2500);
+-  }
+-
+-  async function persist() {
+-    await SolSettings.save(settings);
+-    say("Saved.");
+-  }
+-
+-  function render() {
+-    const box = $("tools");
+-    box.textContent = "";
+-    for (const [id, label] of SolSettings.TOOLS) {
+-      const l = document.createElement("label");
+-      l.className = "check";
+-      const input = document.createElement("input");
+-      input.type = "checkbox";
+-      input.checked = settings.tools[id];
+-      input.addEventListener("change", async () => {
+-        settings.tools[id] = input.checked;
+-        const normalized = SolSettings.normalize(settings);
+-        const blocked = !input.checked && normalized.tools[id];
+-        if (blocked) {
+-          input.checked = true; // the last tool cannot be switched off
+-        }
+-        settings = normalized;
+-        await SolSettings.save(settings);
+-        say(blocked ? "At least one tool must stay on." : "Saved.");
+-      });
+-      l.append(input, document.createTextNode(" " + label));
+-      box.appendChild(l);
+-    }
+-    $("qr-level").value = settings.qr.level;
+-    $("qr-size").value = String(settings.qr.size);
+-    $("qr-style").value = settings.qr.style;
+-    $("qr-logo").checked = settings.qr.logo;
+-  }
+-
+-  $("qr-level").addEventListener("change", () => { settings.qr.level = $("qr-level").value; persist(); });
+-  $("qr-size").addEventListener("change", () => { settings.qr.size = Number($("qr-size").value); persist(); });
+-  $("qr-style").addEventListener("change", () => { settings.qr.style = $("qr-style").value; persist(); });
+-  $("qr-logo").addEventListener("change", () => { settings.qr.logo = $("qr-logo").checked; persist(); });
+-  $("reset").addEventListener("click", async () => {
+-    settings = SolSettings.defaults();
+-    render();
+-    await persist();
+-  });
+-
+-  // Ad block lives in its own built-in extension; talk to it by id.
+-  const adblock = $("adblock-enabled");
+-  const adblockSend = (type, extra) => browser.runtime.sendMessage(ADBLOCK_ID, { type: "adblock:" + type, tabId: -1, ...extra });
+-  try {
+-    const state = await adblockSend("get");
+-    adblock.checked = state.enabled;
+-    adblock.addEventListener("change", async () => {
+-      try {
+-        const s = await adblockSend("setEnabled", { enabled: adblock.checked });
+-        adblock.checked = s.enabled;
+-        $("adblock-status").textContent = s.enabled ? "Blocking is on." : "Blocking is off. Reload open pages to apply.";
+-      } catch (e) {
+-        $("adblock-status").textContent = "Could not change the setting.";
+-      }
+-    });
+-    $("adblock-status").textContent = state.enabled ? "Blocking is on." : "Blocking is off.";
+-  } catch (e) {
+-    adblock.disabled = true;
+-    $("adblock-status").textContent = "Sol Ad Block is not available.";
+-  }
+-
+-  render();
+-})();
+diff --git a/browser/extensions/sol-tools/extension/sidebar/sidebar.css b/browser/extensions/sol-tools/extension/sidebar/sidebar.css
+deleted file mode 100644
+index ce4dea19b..000000000
+--- a/browser/extensions/sol-tools/extension/sidebar/sidebar.css
++++ /dev/null
+@@ -1,298 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-:root {
+-  color-scheme: light dark;
+-  --bg: #fbf7f2;
+-  --surface: #f1eae2;
+-  --surface-2: #e8dfd4;
+-  --border: #ddd2c5;
+-  --text: #171310;
+-  --muted: #7a6d61;
+-  --accent: #e8691a;
+-  --accent-text: #ffffff;
+-  --radius: 6px;
+-}
+-
+-@media (prefers-color-scheme: dark) {
+-  :root {
+-    --bg: #171310;
+-    --surface: #211b16;
+-    --surface-2: #2a231d;
+-    --border: #3a3028;
+-    --text: #f5f7fa;
+-    --muted: #a89b8e;
+-    --accent: #ff8a3d;
+-    --accent-text: #171310;
+-  }
+-}
+-
+-* {
+-  box-sizing: border-box;
+-}
+-
+-body {
+-  margin: 0;
+-  padding: 12px;
+-  background: var(--bg);
+-  color: var(--text);
+-  font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
+-}
+-
+-.head {
+-  display: flex;
+-  align-items: baseline;
+-  justify-content: space-between;
+-  margin-bottom: 10px;
+-}
+-
+-h1 {
+-  margin: 0;
+-  font-size: 16px;
+-  font-weight: 600;
+-}
+-
+-h2 {
+-  margin: 14px 0 8px;
+-  font-size: 14px;
+-  font-weight: 600;
+-}
+-
+-.tools {
+-  display: flex;
+-  flex-wrap: wrap;
+-  gap: 4px;
+-}
+-
+-.tool-tab {
+-  padding: 4px 8px;
+-  border: 1px solid var(--border);
+-  border-radius: var(--radius);
+-  background: var(--surface);
+-  color: var(--text);
+-  font: inherit;
+-  cursor: pointer;
+-}
+-
+-.tool-tab.active {
+-  border-color: var(--accent);
+-  background: var(--surface-2);
+-}
+-
+-.tool-tab:disabled {
+-  color: var(--muted);
+-  cursor: default;
+-}
+-
+-
+-label {
+-  display: block;
+-  margin: 8px 0 3px;
+-  color: var(--muted);
+-}
+-
+-.choice {
+-  display: inline-flex;
+-  align-items: center;
+-  gap: 6px;
+-  margin: 6px 12px 0 0;
+-  color: var(--text);
+-}
+-
+-textarea,
+-select {
+-  width: 100%;
+-  padding: 6px 8px;
+-  border: 1px solid var(--border);
+-  border-radius: var(--radius);
+-  background: var(--surface);
+-  color: var(--text);
+-  font: inherit;
+-}
+-
+-textarea {
+-  resize: vertical;
+-  min-height: 60px;
+-}
+-
+-textarea:focus-visible,
+-select:focus-visible,
+-button:focus-visible,
+-input:focus-visible {
+-  outline: 2px solid var(--accent);
+-  outline-offset: 1px;
+-}
+-
+-.row {
+-  display: flex;
+-  gap: 8px;
+-  margin: 0;
+-  padding: 0;
+-  border: 0;
+-}
+-
+-.field {
+-  flex: 1;
+-  min-width: 0;
+-}
+-
+-fieldset legend {
+-  padding: 0;
+-  margin-top: 8px;
+-  color: var(--muted);
+-}
+-
+-fieldset.row {
+-  flex-wrap: wrap;
+-  align-items: center;
+-}
+-
+-fieldset.row legend {
+-  width: 100%;
+-}
+-
+-button {
+-  padding: 6px 10px;
+-  border: 1px solid var(--border);
+-  border-radius: var(--radius);
+-  background: var(--surface);
+-  color: var(--text);
+-  font: inherit;
+-  cursor: pointer;
+-}
+-
+-button:disabled {
+-  opacity: 0.5;
+-  cursor: default;
+-}
+-
+-button.primary {
+-  border-color: var(--accent);
+-  background: var(--accent);
+-  color: var(--accent-text);
+-  font-weight: 600;
+-}
+-
+-button.link {
+-  margin-top: 4px;
+-  padding: 0;
+-  border: 0;
+-  background: none;
+-  color: var(--accent);
+-  text-decoration: underline;
+-}
+-
+-.preview {
+-  display: flex;
+-  justify-content: center;
+-  margin: 12px 0;
+-  padding: 10px;
+-  border: 1px solid var(--border);
+-  border-radius: var(--radius);
+-  background: var(--surface);
+-}
+-
+-#qr-canvas {
+-  width: 100%;
+-  max-width: 256px;
+-  height: auto;
+-  image-rendering: pixelated;
+-}
+-
+-.actions {
+-  margin-top: 4px;
+-}
+-
+-.status {
+-  min-height: 1.45em;
+-  margin: 8px 0 0;
+-  color: var(--muted);
+-}
+-
+-.status.error {
+-  color: var(--accent);
+-}
+-
+-[hidden] {
+-  display: none !important;
+-}
+-
+-h3 {
+-  flex: 1;
+-  margin: 8px 0 4px;
+-  font-size: 13px;
+-  font-weight: 600;
+-}
+-
+-input[type="text"],
+-input[type="number"] {
+-  width: 100%;
+-  padding: 6px 8px;
+-  border: 1px solid var(--border);
+-  border-radius: var(--radius);
+-  background: var(--surface);
+-  color: var(--text);
+-  font: inherit;
+-}
+-
+-input[type="range"] {
+-  width: 100%;
+-  accent-color: var(--accent);
+-}
+-
+-.mono {
+-  font-family: ui-monospace, Consolas, monospace;
+-}
+-
+-.result {
+-  display: block;
+-  min-height: 1.6em;
+-  margin: 8px 0;
+-  font-size: 18px;
+-  font-weight: 600;
+-  word-break: break-all;
+-}
+-
+-.result.error {
+-  color: var(--muted);
+-  font-size: 13px;
+-  font-weight: 400;
+-}
+-
+-.hint {
+-  margin: 4px 0 0;
+-  color: var(--muted);
+-  font-size: 12px;
+-}
+-
+-.history {
+-  margin: 0;
+-  padding: 0;
+-  list-style: none;
+-}
+-
+-.history button {
+-  display: block;
+-  width: 100%;
+-  margin-bottom: 4px;
+-  text-align: start;
+-  font-family: ui-monospace, Consolas, monospace;
+-}
+-
+-.timer {
+-  margin: 8px 0 4px;
+-  font-size: 44px;
+-  font-weight: 600;
+-  text-align: center;
+-  font-variant-numeric: tabular-nums;
+-}
+-
+-.settings {
+-  margin-top: 10px;
+-}
+-
+-.settings summary {
+-  color: var(--muted);
+-  cursor: pointer;
+-}
+diff --git a/browser/extensions/sol-tools/extension/sidebar/sidebar.html b/browser/extensions/sol-tools/extension/sidebar/sidebar.html
+deleted file mode 100644
+index 934aca824..000000000
+--- a/browser/extensions/sol-tools/extension/sidebar/sidebar.html
++++ /dev/null
+@@ -1,160 +0,0 @@
+-<!DOCTYPE html>
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-<html lang="en">
+-  <head>
+-    <meta charset="utf-8" />
+-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+-    <title>Sol Tools</title>
+-    <link rel="stylesheet" href="sidebar.css" />
+-  </head>
+-  <body>
+-    <header class="head">
+-      <h1>Sol Tools</h1>
+-      <button type="button" id="open-settings" class="link">Settings</button>
+-    </header>
+-
+-    <nav class="tools" role="tablist" aria-label="Tools">
+-      <button type="button" class="tool-tab active" role="tab" id="tab-qr" data-tool="qr" aria-selected="true" aria-controls="tool-qr">QR code</button>
+-      <button type="button" class="tool-tab" role="tab" id="tab-password" data-tool="password" aria-selected="false" aria-controls="tool-password">Passwords</button>
+-      <button type="button" class="tool-tab" role="tab" id="tab-calc" data-tool="calc" aria-selected="false" aria-controls="tool-calc">Calculator</button>
+-      <button type="button" class="tool-tab" role="tab" id="tab-units" data-tool="units" aria-selected="false" aria-controls="tool-units">Units</button>
+-      <button type="button" class="tool-tab" role="tab" id="tab-notes" data-tool="notes" aria-selected="false" aria-controls="tool-notes">Notes</button>
+-      <button type="button" class="tool-tab" role="tab" id="tab-timer" data-tool="timer" aria-selected="false" aria-controls="tool-timer">Timer</button>
+-    </nav>
+-
+-    <main>
+-      <section id="tool-qr" class="tool" role="tabpanel" aria-labelledby="tab-qr">
+-        <h2>QR code generator</h2>
+-
+-        <label for="qr-text">Text or URL</label>
+-        <textarea id="qr-text" rows="3" spellcheck="false" placeholder="https://example.com"></textarea>
+-        <button type="button" id="qr-use-page" class="link">Use current page address</button>
+-
+-        <div class="row">
+-          <div class="field">
+-            <label for="qr-level">Error correction</label>
+-            <select id="qr-level">
+-              <option value="L">Low (7 %)</option>
+-              <option value="M">Medium (15 %)</option>
+-              <option value="Q">Quartile (25 %)</option>
+-              <option value="H" selected>High (30 %)</option>
+-            </select>
+-          </div>
+-          <div class="field">
+-            <label for="qr-size">PNG size</label>
+-            <select id="qr-size">
+-              <option value="256">256 px</option>
+-              <option value="512" selected>512 px</option>
+-              <option value="1024">1024 px</option>
+-            </select>
+-          </div>
+-        </div>
+-
+-        <fieldset class="row">
+-          <legend>Style</legend>
+-          <label class="choice"><input type="radio" name="qr-style" value="light" checked /> Light</label>
+-          <label class="choice"><input type="radio" name="qr-style" value="dark" /> Dark (inverted)</label>
+-        </fieldset>
+-        <label class="choice"><input type="checkbox" id="qr-logo" checked /> Sol logo in the bottom-right corner</label>
+-
+-        <div class="preview">
+-          <canvas id="qr-canvas" width="256" height="256" aria-label="QR code preview" role="img"></canvas>
+-        </div>
+-
+-        <div class="row actions">
+-          <button type="button" id="qr-download" class="primary" disabled>Download PNG</button>
+-          <button type="button" id="qr-copy" disabled>Copy image</button>
+-        </div>
+-        <p id="qr-status" class="status" role="status" aria-live="polite"></p>
+-      </section>
+-
+-      <section id="tool-password" class="tool" role="tabpanel" aria-labelledby="tab-password" hidden>
+-        <h2>Password generator</h2>
+-        <div class="row">
+-          <input id="pw-output" class="mono" type="text" readonly spellcheck="false" aria-label="Generated password" />
+-          <button type="button" id="pw-copy">Copy</button>
+-        </div>
+-        <p id="pw-strength" class="status"></p>
+-        <label for="pw-length">Length: <span id="pw-length-value">20</span></label>
+-        <input id="pw-length" type="range" min="8" max="64" value="20" />
+-        <label class="choice"><input type="checkbox" id="pw-lower" checked /> a–z</label>
+-        <label class="choice"><input type="checkbox" id="pw-upper" checked /> A–Z</label>
+-        <label class="choice"><input type="checkbox" id="pw-digits" checked /> 0–9</label>
+-        <label class="choice"><input type="checkbox" id="pw-symbols" checked /> Symbols</label>
+-        <label class="choice"><input type="checkbox" id="pw-ambiguous" /> Avoid look-alikes (I l 1 O 0)</label>
+-        <div class="row actions"><button type="button" id="pw-generate" class="primary">Generate</button></div>
+-        <p id="pw-status" class="status" role="status" aria-live="polite"></p>
+-      </section>
+-
+-      <section id="tool-calc" class="tool" role="tabpanel" aria-labelledby="tab-calc" hidden>
+-        <h2>Calculator</h2>
+-        <label for="calc-input">Expression</label>
+-        <input id="calc-input" type="text" spellcheck="false" autocomplete="off" placeholder="2*(3+4)" />
+-        <output id="calc-result" class="result" for="calc-input" aria-live="polite"></output>
+-        <p class="hint">+ − * / ^ % ( ) pi e sqrt sin cos tan ln log exp abs round floor ceil. Press Enter to keep a result in the history.</p>
+-        <div class="row"><h3>History</h3><button type="button" id="calc-clear" class="link">Clear</button></div>
+-        <ul id="calc-history" class="history"></ul>
+-      </section>
+-
+-      <section id="tool-units" class="tool" role="tabpanel" aria-labelledby="tab-units" hidden>
+-        <h2>Unit converter</h2>
+-        <label for="unit-category">Category</label>
+-        <select id="unit-category"></select>
+-        <label for="unit-value">Value</label>
+-        <input id="unit-value" type="text" inputmode="decimal" value="1" autocomplete="off" />
+-        <div class="row">
+-          <div class="field"><label for="unit-from">From</label><select id="unit-from"></select></div>
+-          <div class="field"><label for="unit-to">To</label><select id="unit-to"></select></div>
+-        </div>
+-        <div class="row actions"><button type="button" id="unit-swap">Swap</button></div>
+-        <output id="unit-result" class="result" aria-live="polite"></output>
+-      </section>
+-
+-      <section id="tool-notes" class="tool" role="tabpanel" aria-labelledby="tab-notes" hidden>
+-        <h2>Notes</h2>
+-        <label for="notes-list">Note</label>
+-        <select id="notes-list"></select>
+-        <textarea id="notes-text" rows="10" aria-label="Note text" placeholder="Write something…"></textarea>
+-        <div class="row actions">
+-          <button type="button" id="notes-new">New</button>
+-          <button type="button" id="notes-delete">Delete</button>
+-        </div>
+-        <p id="notes-status" class="status" role="status" aria-live="polite">Saved on this device only.</p>
+-      </section>
+-
+-      <section id="tool-timer" class="tool" role="tabpanel" aria-labelledby="tab-timer" hidden>
+-        <h2>Pomodoro timer</h2>
+-        <div id="timer-display" class="timer" aria-live="off">25:00</div>
+-        <p id="timer-phase" class="status" role="status" aria-live="polite"></p>
+-        <div class="row actions">
+-          <button type="button" id="timer-toggle" class="primary">Start</button>
+-          <button type="button" id="timer-reset">Reset</button>
+-          <button type="button" id="timer-skip">Skip</button>
+-        </div>
+-        <details class="settings">
+-          <summary>Durations (minutes)</summary>
+-          <div class="row">
+-            <div class="field"><label for="timer-work">Work</label><input id="timer-work" type="number" min="1" max="180" /></div>
+-            <div class="field"><label for="timer-short">Short break</label><input id="timer-short" type="number" min="1" max="180" /></div>
+-          </div>
+-          <div class="row">
+-            <div class="field"><label for="timer-long">Long break</label><input id="timer-long" type="number" min="1" max="180" /></div>
+-            <div class="field"><label for="timer-every">Long break every</label><input id="timer-every" type="number" min="2" max="12" /></div>
+-          </div>
+-        </details>
+-      </section>
+-    </main>
+-
+-    <script src="../lib/qr.js"></script>
+-    <script src="../lib/qr-render.js"></script>
+-    <script src="../lib/password.js"></script>
+-    <script src="../lib/calc.js"></script>
+-    <script src="../lib/units.js"></script>
+-    <script src="../lib/pomodoro.js"></script>
+-    <script src="../lib/settings.js"></script>
+-    <script src="sidebar.js"></script>
+-    <script src="tools.js"></script>
+-  </body>
+-</html>
+diff --git a/browser/extensions/sol-tools/extension/sidebar/sidebar.js b/browser/extensions/sol-tools/extension/sidebar/sidebar.js
+deleted file mode 100644
+index 3ed5450cd..000000000
+--- a/browser/extensions/sol-tools/extension/sidebar/sidebar.js
++++ /dev/null
+@@ -1,143 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-"use strict";
+-
+-(function () {
+-  const $ = id => document.getElementById(id);
+-  const text = $("qr-text");
+-  const level = $("qr-level");
+-  const size = $("qr-size");
+-  const logo = $("qr-logo");
+-  const canvas = $("qr-canvas");
+-  const download = $("qr-download");
+-  const copy = $("qr-copy");
+-  const status = $("qr-status");
+-
+-  let timer = 0;
+-  let current = null; // last successfully encoded code
+-
+-  function setStatus(message, isError = false) {
+-    status.textContent = message;
+-    status.classList.toggle("error", isError);
+-  }
+-
+-  function style() {
+-    return document.querySelector('input[name="qr-style"]:checked').value;
+-  }
+-
+-  function clearPreview() {
+-    const ctx = canvas.getContext("2d");
+-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+-    current = null;
+-    download.disabled = true;
+-    copy.disabled = true;
+-  }
+-
+-  function update() {
+-    const value = text.value;
+-    if (!value) {
+-      clearPreview();
+-      setStatus("");
+-      return;
+-    }
+-    try {
+-      current = SolQR.encode(value, level.value);
+-    } catch (e) {
+-      clearPreview();
+-      setStatus(e instanceof RangeError ? "This text is too long for a QR code." : "Could not create the code.", true);
+-      return;
+-    }
+-    SolQRRender.render(canvas, current, {
+-      pixels: parseInt(size.value, 10),
+-      style: style(),
+-      logo: logo.checked,
+-    });
+-    download.disabled = false;
+-    copy.disabled = false;
+-    if (logo.checked && (level.value === "L" || level.value === "M")) {
+-      setStatus("Tip: use High error correction with the Sol logo.");
+-    } else if (current.version > 15) {
+-      setStatus("Long text makes a dense code. Shorten the text or turn off the logo if it does not scan.");
+-    } else if (style() === "dark") {
+-      setStatus("Inverted codes are not read by some scanners. Use Light when in doubt.");
+-    } else {
+-      setStatus("");
+-    }
+-  }
+-
+-  function schedule() {
+-    clearTimeout(timer);
+-    timer = setTimeout(update, 120);
+-  }
+-
+-  function toBlob() {
+-    return new Promise((resolve, reject) =>
+-      canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error("toBlob failed"))), "image/png")
+-    );
+-  }
+-
+-  async function onDownload() {
+-    try {
+-      const blob = await toBlob();
+-      const url = URL.createObjectURL(blob);
+-      await browser.downloads.download({ url, filename: "sol-qr.png", saveAs: true });
+-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+-      setStatus("");
+-    } catch (e) {
+-      // Closing the "Save as" dialog rejects the promise; that is not an error worth showing.
+-      if (!/cancel/i.test(String(e && e.message))) {
+-        setStatus("Could not save the image.", true);
+-      }
+-    }
+-  }
+-
+-  async function onCopy() {
+-    try {
+-      const blob = await toBlob();
+-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+-      setStatus("Image copied to the clipboard.");
+-    } catch (e) {
+-      setStatus("Could not copy the image.", true);
+-    }
+-  }
+-
+-  async function onUsePage() {
+-    try {
+-      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+-      if (tab && tab.url) {
+-        text.value = tab.url;
+-        update();
+-      }
+-    } catch (e) {
+-      setStatus("Could not read the current page address.", true);
+-    }
+-  }
+-
+-  text.addEventListener("input", schedule);
+-  level.addEventListener("change", update);
+-  size.addEventListener("change", update);
+-  logo.addEventListener("change", update);
+-  for (const radio of document.querySelectorAll('input[name="qr-style"]')) {
+-    radio.addEventListener("change", update);
+-  }
+-  download.addEventListener("click", onDownload);
+-  copy.addEventListener("click", onCopy);
+-  $("qr-use-page").addEventListener("click", onUsePage);
+-  function applyQrDefaults(settings) {
+-    level.value = settings.qr.level;
+-    size.value = String(settings.qr.size);
+-    document.querySelector(`input[name="qr-style"][value="${settings.qr.style}"]`).checked = true;
+-    logo.checked = settings.qr.logo;
+-    update();
+-  }
+-
+-  clearPreview();
+-  SolSettings.load().then(applyQrDefaults).catch(() => {});
+-  browser.storage.onChanged.addListener((changes, area) => {
+-    if (area === "local" && changes[SolSettings.KEY]) {
+-      applyQrDefaults(SolSettings.normalize(changes[SolSettings.KEY].newValue));
+-    }
+-  });
+-})();
+diff --git a/browser/extensions/sol-tools/extension/sidebar/tools.js b/browser/extensions/sol-tools/extension/sidebar/tools.js
+deleted file mode 100644
+index 42d378e57..000000000
+--- a/browser/extensions/sol-tools/extension/sidebar/tools.js
++++ /dev/null
+@@ -1,391 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-/* UI for the Sol Tools panels other than the QR generator (sidebar.js). */
+-"use strict";
+-
+-(function () {
+-  const $ = id => document.getElementById(id);
+-
+-  // ---- Tabs ------------------------------------------------------------------
+-  const tabs = Array.from(document.querySelectorAll(".tool-tab"));
+-  const visibleTabs = () => tabs.filter(t => !t.hidden);
+-  function showTool(name) {
+-    const wanted = tabs.find(t => t.dataset.tool === name && !t.hidden) || visibleTabs()[0];
+-    if (!wanted) {
+-      return;
+-    }
+-    name = wanted.dataset.tool;
+-    for (const tab of tabs) {
+-      const active = tab.dataset.tool === name;
+-      tab.classList.toggle("active", active);
+-      tab.setAttribute("aria-selected", String(active));
+-      tab.tabIndex = active ? 0 : -1;
+-      $("tool-" + tab.dataset.tool).hidden = !active;
+-    }
+-    try {
+-      localStorage.setItem("sol-tools-tab", name);
+-    } catch (e) {
+-      // Storage can be unavailable; the tab simply is not remembered.
+-    }
+-  }
+-  for (const tab of tabs) {
+-    tab.addEventListener("click", () => showTool(tab.dataset.tool));
+-    tab.addEventListener("keydown", event => {
+-      const shown = visibleTabs();
+-      const i = shown.indexOf(tab);
+-      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+-      if (step) {
+-        const target = shown[(i + step + shown.length) % shown.length];
+-        target.focus();
+-        showTool(target.dataset.tool);
+-        event.preventDefault();
+-      }
+-    });
+-  }
+-
+-  async function copyText(text) {
+-    await navigator.clipboard.writeText(text);
+-  }
+-
+-  // ---- Password generator ------------------------------------------------------
+-  (function passwords() {
+-    const out = $("pw-output");
+-    const length = $("pw-length");
+-    const status = $("pw-status");
+-    const strength = $("pw-strength");
+-    const options = () => ({
+-      length: parseInt(length.value, 10),
+-      lower: $("pw-lower").checked,
+-      upper: $("pw-upper").checked,
+-      digits: $("pw-digits").checked,
+-      symbols: $("pw-symbols").checked,
+-      avoidAmbiguous: $("pw-ambiguous").checked,
+-    });
+-    function label(bits) {
+-      return bits < 45 ? "Weak" : bits < 70 ? "Fair" : bits < 100 ? "Strong" : "Very strong";
+-    }
+-    function generate() {
+-      $("pw-length-value").textContent = length.value;
+-      status.textContent = "";
+-      try {
+-        const opts = options();
+-        out.value = SolPassword.generate(opts);
+-        const bits = SolPassword.entropyBits(opts);
+-        strength.textContent = `${label(bits)} · about ${bits} bits`;
+-      } catch (e) {
+-        out.value = "";
+-        strength.textContent = "";
+-        status.textContent = e.message;
+-      }
+-    }
+-    $("pw-generate").addEventListener("click", generate);
+-    length.addEventListener("input", generate);
+-    for (const id of ["pw-lower", "pw-upper", "pw-digits", "pw-symbols", "pw-ambiguous"]) {
+-      $(id).addEventListener("change", generate);
+-    }
+-    $("pw-copy").addEventListener("click", async () => {
+-      if (!out.value) {
+-        return;
+-      }
+-      try {
+-        await copyText(out.value);
+-        status.textContent = "Password copied.";
+-      } catch (e) {
+-        status.textContent = "Could not copy the password.";
+-      }
+-    });
+-    generate();
+-  })();
+-
+-  // ---- Calculator ----------------------------------------------------------------
+-  (function calculator() {
+-    const input = $("calc-input");
+-    const result = $("calc-result");
+-    const list = $("calc-history");
+-    let history = [];
+-
+-    function compute() {
+-      result.classList.remove("error");
+-      if (!input.value.trim()) {
+-        result.textContent = "";
+-        return null;
+-      }
+-      try {
+-        const text = SolCalc.format(SolCalc.evaluate(input.value));
+-        result.textContent = "= " + text;
+-        return text;
+-      } catch (e) {
+-        result.textContent = e.message;
+-        result.classList.add("error");
+-        return null;
+-      }
+-    }
+-    function renderHistory() {
+-      list.textContent = "";
+-      for (const item of history) {
+-        const li = document.createElement("li");
+-        const b = document.createElement("button");
+-        b.type = "button";
+-        b.textContent = `${item.expr} = ${item.value}`;
+-        b.addEventListener("click", () => {
+-          input.value = item.expr;
+-          compute();
+-          input.focus();
+-        });
+-        li.appendChild(b);
+-        list.appendChild(li);
+-      }
+-    }
+-    input.addEventListener("input", compute);
+-    input.addEventListener("keydown", event => {
+-      if (event.key === "Enter") {
+-        const value = compute();
+-        if (value !== null) {
+-          history = [{ expr: input.value.trim(), value }, ...history.filter(h => h.expr !== input.value.trim())].slice(0, 8);
+-          renderHistory();
+-        }
+-      }
+-    });
+-    $("calc-clear").addEventListener("click", () => {
+-      history = [];
+-      renderHistory();
+-    });
+-  })();
+-
+-  // ---- Unit converter ----------------------------------------------------------------
+-  (function units() {
+-    const category = $("unit-category");
+-    const from = $("unit-from");
+-    const to = $("unit-to");
+-    const value = $("unit-value");
+-    const result = $("unit-result");
+-    const data = SolUnits.list();
+-
+-    function fill(select, items, selected) {
+-      select.textContent = "";
+-      for (const item of items) {
+-        const o = document.createElement("option");
+-        o.value = item.id;
+-        o.textContent = item.label;
+-        select.appendChild(o);
+-      }
+-      if (selected !== undefined) {
+-        select.selectedIndex = selected;
+-      }
+-    }
+-    function loadCategory() {
+-      const cat = data.find(c => c.id === category.value);
+-      fill(from, cat.units, 0);
+-      fill(to, cat.units, Math.min(1, cat.units.length - 1));
+-      convert();
+-    }
+-    function convert() {
+-      result.classList.remove("error");
+-      const raw = value.value.trim().replace(",", ".");
+-      if (!raw) {
+-        result.textContent = "";
+-        return;
+-      }
+-      const n = Number(raw);
+-      try {
+-        const out = SolUnits.convert(category.value, from.value, to.value, n);
+-        result.textContent = `${SolCalc.format(n)} ${from.selectedOptions[0].textContent} = ${SolCalc.format(out)} ${to.selectedOptions[0].textContent}`;
+-      } catch (e) {
+-        result.textContent = "Enter a number.";
+-        result.classList.add("error");
+-      }
+-    }
+-    fill(category, data.map(c => ({ id: c.id, label: c.label })), 0);
+-    category.addEventListener("change", loadCategory);
+-    for (const el of [from, to]) {
+-      el.addEventListener("change", convert);
+-    }
+-    value.addEventListener("input", convert);
+-    $("unit-swap").addEventListener("click", () => {
+-      const f = from.selectedIndex;
+-      from.selectedIndex = to.selectedIndex;
+-      to.selectedIndex = f;
+-      convert();
+-    });
+-    loadCategory();
+-  })();
+-
+-  // ---- Notes -----------------------------------------------------------------------------
+-  (function notes() {
+-    const list = $("notes-list");
+-    const text = $("notes-text");
+-    const status = $("notes-status");
+-    let items = [];
+-    let selected = null;
+-    let timer = 0;
+-
+-    const title = n => {
+-      const line = n.text.split("\n").find(l => l.trim());
+-      return line ? line.trim().slice(0, 40) : "Empty note";
+-    };
+-    async function persist() {
+-      try {
+-        await browser.storage.local.set({ notes: { items, selected } });
+-        status.textContent = "Saved on this device only.";
+-      } catch (e) {
+-        status.textContent = "Could not save the note.";
+-      }
+-    }
+-    function render() {
+-      list.textContent = "";
+-      for (const n of items) {
+-        const o = document.createElement("option");
+-        o.value = n.id;
+-        o.textContent = title(n);
+-        list.appendChild(o);
+-      }
+-      list.value = selected;
+-      const current = items.find(n => n.id === selected);
+-      text.value = current ? current.text : "";
+-      text.disabled = !current;
+-      $("notes-delete").disabled = !current;
+-    }
+-    function add() {
+-      const n = { id: String(Date.now()) + Math.random().toString(36).slice(2, 6), text: "", updated: Date.now() };
+-      items.unshift(n);
+-      selected = n.id;
+-      render();
+-      persist();
+-      text.focus();
+-    }
+-    list.addEventListener("change", () => {
+-      selected = list.value;
+-      render();
+-      persist();
+-    });
+-    text.addEventListener("input", () => {
+-      const current = items.find(n => n.id === selected);
+-      if (!current) {
+-        return;
+-      }
+-      current.text = text.value;
+-      current.updated = Date.now();
+-      list.selectedOptions[0].textContent = title(current);
+-      status.textContent = "Saving…";
+-      clearTimeout(timer);
+-      timer = setTimeout(persist, 300);
+-    });
+-    $("notes-new").addEventListener("click", add);
+-    $("notes-delete").addEventListener("click", () => {
+-      const current = items.find(n => n.id === selected);
+-      if (!current || (current.text.trim() && !confirm("Delete this note?"))) {
+-        return;
+-      }
+-      items = items.filter(n => n.id !== selected);
+-      selected = items.length ? items[0].id : null;
+-      render();
+-      persist();
+-    });
+-    (async () => {
+-      try {
+-        const stored = await browser.storage.local.get("notes");
+-        if (stored.notes && Array.isArray(stored.notes.items)) {
+-          items = stored.notes.items;
+-          selected = items.some(n => n.id === stored.notes.selected) ? stored.notes.selected : items[0]?.id ?? null;
+-        }
+-      } catch (e) {
+-        status.textContent = "Could not load notes.";
+-      }
+-      if (!items.length) {
+-        add();
+-      } else {
+-        render();
+-      }
+-    })();
+-  })();
+-
+-  // ---- Pomodoro timer ------------------------------------------------------------------------
+-  (function timer() {
+-    const display = $("timer-display");
+-    const phase = $("timer-phase");
+-    const toggle = $("timer-toggle");
+-    const fields = { work: $("timer-work"), short: $("timer-short"), long: $("timer-long"), every: $("timer-every") };
+-    const LABEL = { work: "Work", short: "Short break", long: "Long break" };
+-    let state = SolPomodoro.initial();
+-    let refreshing = false;
+-
+-    const send = (type, extra) => browser.runtime.sendMessage({ type: "pomodoro:" + type, ...extra });
+-    function fmt(ms) {
+-      const total = Math.ceil(ms / 1000);
+-      return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+-    }
+-    function render() {
+-      const left = SolPomodoro.remaining(state, Date.now());
+-      display.textContent = fmt(left);
+-      toggle.textContent = state.running ? "Pause" : "Start";
+-      const round = state.settings.every;
+-      phase.textContent =
+-        state.phase === "work" ? `${LABEL.work} · session ${(state.cycle % round) + 1} of ${round}` : LABEL[state.phase];
+-      document.title = state.running ? `${fmt(left)} · Sol Tools` : "Sol Tools";
+-      if (state.running && left === 0 && !refreshing) {
+-        refresh(); // the background settles the phase; pick up the new one
+-      }
+-    }
+-    function setState(next) {
+-      if (next) {
+-        state = next;
+-        for (const key of Object.keys(fields)) {
+-          if (document.activeElement !== fields[key]) {
+-            fields[key].value = state.settings[key];
+-          }
+-        }
+-      }
+-      render();
+-    }
+-    async function refresh() {
+-      refreshing = true;
+-      try {
+-        setState(await send("get"));
+-      } catch (e) {
+-        // Background not ready yet; the next tick retries.
+-      }
+-      setTimeout(() => (refreshing = false), 1000);
+-    }
+-    toggle.addEventListener("click", async () => setState(await send(state.running ? "pause" : "start")));
+-    $("timer-reset").addEventListener("click", async () => setState(await send("reset")));
+-    $("timer-skip").addEventListener("click", async () => setState(await send("skip")));
+-    for (const key of Object.keys(fields)) {
+-      fields[key].addEventListener("change", async () => {
+-        const settings = {};
+-        for (const k of Object.keys(fields)) {
+-          settings[k] = fields[k].value;
+-        }
+-        setState(await send("settings", { settings }));
+-      });
+-    }
+-    setInterval(render, 250);
+-    setInterval(refresh, 5000);
+-    refresh();
+-  })();
+-
+-  // Which tools are shown comes from the Sol settings page.
+-  function applyToolSettings(settings, keepCurrent) {
+-    for (const tab of tabs) {
+-      tab.hidden = !settings.tools[tab.dataset.tool];
+-    }
+-    const current = tabs.find(t => t.classList.contains("active"));
+-    showTool(keepCurrent && current ? current.dataset.tool : initialTab());
+-  }
+-  function initialTab() {
+-    try {
+-      return localStorage.getItem("sol-tools-tab") || "qr";
+-    } catch (e) {
+-      return "qr";
+-    }
+-  }
+-  showTool(initialTab());
+-  SolSettings.load().then(s => applyToolSettings(s, false)).catch(() => {});
+-  browser.storage.onChanged.addListener((changes, area) => {
+-    if (area === "local" && changes[SolSettings.KEY]) {
+-      applyToolSettings(SolSettings.normalize(changes[SolSettings.KEY].newValue), true);
+-    }
+-  });
+-  $("open-settings").addEventListener("click", () => browser.runtime.openOptionsPage());
+-})();
+diff --git a/browser/extensions/sol-tools/jar.mn b/browser/extensions/sol-tools/jar.mn
+deleted file mode 100644
+index 18f47788e..000000000
+--- a/browser/extensions/sol-tools/jar.mn
++++ /dev/null
+@@ -1,6 +0,0 @@
+-# This Source Code Form is subject to the terms of the Mozilla Public
+-# License, v. 2.0. If a copy of the MPL was not distributed with this
+-# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-
+-browser.jar:
+-    builtin-addons/sol-tools/ (extension/**)
+diff --git a/browser/extensions/sol-tools/moz.build b/browser/extensions/sol-tools/moz.build
+deleted file mode 100644
+index d988c0ff9..000000000
+--- a/browser/extensions/sol-tools/moz.build
++++ /dev/null
+@@ -1,7 +0,0 @@
+-# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
+-# vim: set filetype=python:
+-# This Source Code Form is subject to the terms of the Mozilla Public
+-# License, v. 2.0. If a copy of the MPL was not distributed with this
+-# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-
+-JAR_MANIFESTS += ["jar.mn"]
+diff --git a/browser/extensions/sol-tools/tests/qr-fixtures.json b/browser/extensions/sol-tools/tests/qr-fixtures.json
+deleted file mode 100644
+index 925aa54c0..000000000
+--- a/browser/extensions/sol-tools/tests/qr-fixtures.json
++++ /dev/null
+@@ -1,86 +0,0 @@
+-[
+- {
+-  "text": "A",
+-  "level": "L",
+-  "mask": 0,
+-  "version": 1,
+-  "sha256": "c70a942b285013ce4027462da7f97dc513d00d26993a78f263b6ca02f4d7ac09"
+- },
+- {
+-  "text": "https://example.com",
+-  "level": "H",
+-  "mask": 3,
+-  "version": 3,
+-  "sha256": "99b91c20a496e315c536c0a0d59dd7c71bd844393ee063d7cb3dce8e209887ae"
+- },
+- {
+-  "text": "https://vhojda.online",
+-  "level": "M",
+-  "mask": 5,
+-  "version": 2,
+-  "sha256": "9dafa0af346826a4922513837f34915aab37e759e845308995861da196402191"
+- },
+- {
+-  "text": "Light for the web.",
+-  "level": "Q",
+-  "mask": 1,
+-  "version": 2,
+-  "sha256": "8f971dbe9a1453c59f6718872f99c0c1e73274edb3fb13ba058ffc9b26742671"
+- },
+- {
+-  "text": "Světlo pro web ☀ — Sol",
+-  "level": "H",
+-  "mask": 4,
+-  "version": 4,
+-  "sha256": "9025e805e76bf8bd3570c52502b0f82510ac1f441165b52e51cf5e5829ac9021"
+- },
+- {
+-  "text": "WIFI:T:WPA;S:Home;P:secret123;;",
+-  "level": "M",
+-  "mask": 7,
+-  "version": 3,
+-  "sha256": "f63e95233755f9d1ac633befa2d258e12492060cac0c78b47c6cf667e7377867"
+- },
+- {
+-  "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+-  "level": "H",
+-  "mask": 2,
+-  "version": 10,
+-  "sha256": "685f3aa2461043e7a33788e27f87671faffeea3b0c240a6160a7d67ed42707fb"
+- },
+- {
+-  "text": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+-  "level": "Q",
+-  "mask": 4,
+-  "version": 13,
+-  "sha256": "95ac0172fc534e552a2695f48ec45c0a576db0afd90d746933a9e9d1abb27075"
+- },
+- {
+-  "text": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+-  "level": "L",
+-  "mask": 6,
+-  "version": 13,
+-  "sha256": "1e5bb1b4f9e7a87ea4e96fc5fd696729970b5b55be3f55d9495fd33f2dc26c6c"
+- },
+- {
+-  "text": "https://github.com/vojtechhojda-create/sol-browser",
+-  "level": "H",
+-  "mask": 2,
+-  "version": 6,
+-  "sha256": "4faa6f52b7208fe9d29b3747f4f4cf6eab9b26042de61bd9bd49ace2e6fb77a3"
+- },
+- {
+-  "text": "01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789",
+-  "level": "M",
+-  "mask": 0,
+-  "version": 10,
+-  "sha256": "f412cfda4fe4bce902a94ee1ab8ba88276e1c3d9b19fbe3a50e04aad48ed9ecb"
+- },
+- {
+-  "text": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+-  "level": "H",
+-  "mask": 3,
+-  "version": 36,
+-  "sha256": "c1c3731af890ed7a0d2d11992331825f180f19dd9e45bf6710c8b2488f5ba7b9"
+- }
+-]
+\ No newline at end of file
+diff --git a/browser/extensions/sol-tools/tests/qr-test.js b/browser/extensions/sol-tools/tests/qr-test.js
+deleted file mode 100644
+index 7d5e268ed..000000000
+--- a/browser/extensions/sol-tools/tests/qr-test.js
++++ /dev/null
+@@ -1,41 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-// Run with plain Node (no dependencies):
+-//   node browser/extensions/sol-tools/tests/qr-test.js
+-//
+-// Each fixture holds the SHA-256 of the module matrix produced by the Python
+-// `qrcode` reference implementation for the same text, level, version and
+-// mask. Re-generate them with the reference when the encoder changes.
+-"use strict";
+-
+-const assert = require("assert");
+-const crypto = require("crypto");
+-const fs = require("fs");
+-const path = require("path");
+-
+-const SolQR = require("../extension/lib/qr.js");
+-const fixtures = JSON.parse(fs.readFileSync(path.join(__dirname, "qr-fixtures.json"), "utf8"));
+-
+-let failed = 0;
+-for (const f of fixtures) {
+-  const qr = SolQR.encode(f.text, f.level, f.mask);
+-  const bits = Array.from(qr.modules).join("");
+-  const hash = crypto.createHash("sha256").update(bits).digest("hex");
+-  try {
+-    assert.strictEqual(qr.version, f.version, "version");
+-    assert.strictEqual(hash, f.sha256, "matrix");
+-  } catch (e) {
+-    failed++;
+-    console.error("FAIL", f.level, "mask", f.mask, "v" + f.version, e.message);
+-  }
+-}
+-
+-assert.throws(() => SolQR.encode("x".repeat(3000), "H"), RangeError);
+-assert.throws(() => SolQR.encode("x", "Z"), RangeError);
+-if (failed) {
+-  console.error(failed + " of " + fixtures.length + " fixtures failed");
+-  process.exit(1);
+-}
+-console.log("OK - " + fixtures.length + " fixtures match the reference");
+diff --git a/browser/extensions/sol-tools/tests/tools-test.js b/browser/extensions/sol-tools/tests/tools-test.js
+deleted file mode 100644
+index 517614c1e..000000000
+--- a/browser/extensions/sol-tools/tests/tools-test.js
++++ /dev/null
+@@ -1,173 +0,0 @@
+-/* This Source Code Form is subject to the terms of the Mozilla Public
+- * License, v. 2.0. If a copy of the MPL was not distributed with this
+- * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+-
+-// Run with plain Node (no dependencies):
+-//   node browser/extensions/sol-tools/tests/tools-test.js
+-"use strict";
+-
+-const assert = require("assert");
+-const lib = "../extension/lib/";
+-const SolPassword = require(lib + "password.js");
+-const SolCalc = require(lib + "calc.js");
+-const SolUnits = require(lib + "units.js");
+-const SolPomodoro = require(lib + "pomodoro.js");
+-const SolSettings = require(lib + "settings.js");
+-
+-let count = 0;
+-function test(name, fn) {
+-  try {
+-    fn();
+-    count++;
+-  } catch (e) {
+-    console.error("FAIL:", name, "-", e.message);
+-    process.exitCode = 1;
+-  }
+-}
+-const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
+-
+-// ---- calculator ----
+-for (const [src, want] of [
+-  ["2+3*4", 14], ["(2+3)*4", 20], ["10/4", 2.5], ["2^3^2", 512], ["-2^2", -4], ["2^-1", 0.5],
+-  ["50%", 0.5], ["200*10%", 20], [".5+.5", 1], ["1,5+1,5", 3], ["1e3+1", 1001], ["sqrt(16)", 4],
+-  ["sin(pi/2)", 1], ["ln(e)", 1], ["log(1000)", 3], ["abs(-3)", 3], ["6×7", 42], ["9÷3", 3], ["--4", 4], [" 1 + 1 ", 2],
+-]) {
+-  test("calc " + src, () => near(SolCalc.evaluate(src), want));
+-}
+-test("calc format", () => assert.strictEqual(SolCalc.format(0.1 + 0.2), "0.3"));
+-for (const bad of ["", "1/0", "2+", "(1", "1)", "foo", "sqrt 4", "2 3", "1+*2", "alert(1)", "constructor", "__proto__"]) {
+-  test("calc rejects " + JSON.stringify(bad), () => assert.throws(() => SolCalc.evaluate(bad)));
+-}
+-
+-// ---- units ----
+-const c = (cat, a, b, v) => SolUnits.convert(cat, a, b, v);
+-test("mi->km", () => near(c("length", "mi", "km", 1), 1.609344));
+-test("ft->cm", () => near(c("length", "ft", "cm", 1), 30.48));
+-test("lb->kg", () => near(c("mass", "lb", "kg", 3.5), 1.5875732950));
+-test("100C->F", () => near(c("temperature", "c", "f", 100), 212));
+-test("32F->C", () => near(c("temperature", "f", "c", 32), 0));
+-test("0K->C", () => near(c("temperature", "k", "c", 0), -273.15));
+-test("mph->kmh", () => near(c("speed", "mph", "kmh", 60), 96.56064));
+-test("GiB->MiB", () => near(c("data", "GiB", "MiB", 1), 1024));
+-test("GB->MB", () => near(c("data", "GB", "MB", 1), 1000));
+-test("h->min", () => near(c("time", "h", "min", 1.5), 90));
+-test("cup->ml", () => near(c("volume", "cup", "ml", 1), 236.5882365));
+-test("ac->m2", () => near(c("area", "ac", "m2", 1), 4046.8564224));
+-test("roundtrip", () => {
+-  for (const cat of SolUnits.list()) {
+-    for (const a of cat.units) {
+-      for (const b of cat.units) {
+-        near(c(cat.id, b.id, a.id, c(cat.id, a.id, b.id, 123.456)), 123.456, 1e-6);
+-      }
+-    }
+-  }
+-});
+-test("units errors", () => {
+-  assert.throws(() => c("length", "m", "kg", 1), RangeError);
+-  assert.throws(() => c("nope", "m", "m", 1), RangeError);
+-  assert.throws(() => c("length", "m", "km", NaN), RangeError);
+-});
+-
+-// ---- password ----
+-function seeded(seed) { // deterministic rng for the tests
+-  let x = seed;
+-  return buf => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; buf[0] = x; };
+-}
+-test("password length and sets", () => {
+-  for (let len = 4; len <= 128; len += 11) {
+-    const p = SolPassword.generate({ length: len }, seeded(len));
+-    assert.strictEqual(p.length, len);
+-    assert.ok(/[a-z]/.test(p) && /[A-Z]/.test(p) && /[0-9]/.test(p) && /[^a-zA-Z0-9]/.test(p));
+-  }
+-});
+-test("password only digits", () => {
+-  const p = SolPassword.generate({ length: 30, lower: false, upper: false, symbols: false }, seeded(5));
+-  assert.ok(/^[0-9]{30}$/.test(p));
+-});
+-test("password ambiguous", () => {
+-  for (let i = 0; i < 50; i++) {
+-    assert.ok(!/[Il1O0]/.test(SolPassword.generate({ length: 64, avoidAmbiguous: true, symbols: false }, seeded(i + 1))));
+-  }
+-});
+-test("password errors", () => {
+-  assert.throws(() => SolPassword.generate({ length: 3 }), RangeError);
+-  assert.throws(() => SolPassword.generate({ length: 200 }), RangeError);
+-  assert.throws(() => SolPassword.generate({ length: 10.5 }), RangeError);
+-  assert.throws(() => SolPassword.generate({ lower: false, upper: false, digits: false, symbols: false }), RangeError);
+-});
+-test("password uses real randomness by default", () => {
+-  assert.notStrictEqual(SolPassword.generate({ length: 32 }), SolPassword.generate({ length: 32 }));
+-});
+-test("password roughly uniform", () => {
+-  const counts = {};
+-  for (let i = 0; i < 400; i++) {
+-    for (const ch of SolPassword.generate({ length: 40, upper: false, symbols: false })) { counts[ch] = (counts[ch] || 0) + 1; }
+-  }
+-  const values = Object.values(counts);
+-  assert.strictEqual(values.length, 36);
+-  assert.ok(Math.min(...values) > 16000 / 36 * 0.8 && Math.max(...values) < 16000 / 36 * 1.2);
+-});
+-test("entropy", () => {
+-  assert.strictEqual(SolPassword.entropyBits({ length: 10, lower: false, upper: false, symbols: false }), Math.round(10 * Math.log2(10)));
+-});
+-
+-// ---- pomodoro ----
+-test("pomodoro cycle", () => {
+-  let s = SolPomodoro.initial({ work: 25, short: 5, long: 15, every: 4 });
+-  const seq = [];
+-  let now = 1000;
+-  for (let i = 0; i < 8; i++) {
+-    s = SolPomodoro.start(s, now);
+-    now += SolPomodoro.remaining(s, now);
+-    const r = SolPomodoro.tick(s, now);
+-    assert.ok(r.finished);
+-    seq.push(r.finished);
+-    s = r.state;
+-    assert.strictEqual(s.running, false);
+-  }
+-  assert.deepStrictEqual(seq, ["work", "short", "work", "short", "work", "short", "work", "long"]);
+-});
+-test("pomodoro pause and resume", () => {
+-  let s = SolPomodoro.start(SolPomodoro.initial(), 0);
+-  s = SolPomodoro.pause(s, 60000);
+-  assert.strictEqual(s.remainingMs, 24 * 60000);
+-  s = SolPomodoro.start(s, 500000);
+-  assert.strictEqual(SolPomodoro.remaining(s, 500000 + 1000), 24 * 60000 - 1000);
+-  assert.strictEqual(SolPomodoro.tick(s, 500001).finished, null);
+-});
+-test("pomodoro reset and settings", () => {
+-  let s = SolPomodoro.applySettings(SolPomodoro.initial(), { work: 50, short: 10, long: 30, every: 3 });
+-  assert.strictEqual(s.remainingMs, 50 * 60000);
+-  s = SolPomodoro.start(s, 0);
+-  s = SolPomodoro.applySettings(s, { work: 1 });
+-  assert.strictEqual(SolPomodoro.remaining(s, 0), 50 * 60000, "running timer is not changed");
+-  assert.strictEqual(SolPomodoro.reset(s).running, false);
+-  assert.deepStrictEqual(SolPomodoro.normalizeSettings({ work: "abc", short: 0, long: 999, every: 1 }), { work: 25, short: 5, long: 15, every: 4 });
+-});
+-
+-// ---- settings ----
+-test("settings defaults", () => {
+-  const d = SolSettings.defaults();
+-  assert.deepStrictEqual(Object.keys(d.tools), ["qr", "password", "calc", "units", "notes", "timer"]);
+-  assert.ok(Object.values(d.tools).every(Boolean));
+-  assert.deepStrictEqual(d.qr, { level: "H", size: 512, style: "light", logo: true });
+-});
+-test("settings normalize accepts valid data", () => {
+-  const s = SolSettings.normalize({ tools: { calc: false, notes: false }, qr: { level: "M", size: "1024", style: "dark", logo: false } });
+-  assert.strictEqual(s.tools.calc, false);
+-  assert.strictEqual(s.tools.qr, true);
+-  assert.deepStrictEqual(s.qr, { level: "M", size: 1024, style: "dark", logo: false });
+-});
+-test("settings normalize survives garbage", () => {
+-  for (const bad of [undefined, null, 5, "x", [], { tools: 3, qr: "no" }, { qr: { level: "Z", size: 7, style: 1, logo: "yes" } }, { tools: { qr: "yes", __proto__: { calc: false } } }]) {
+-    assert.deepStrictEqual(SolSettings.normalize(bad), SolSettings.defaults());
+-  }
+-});
+-test("settings keep at least one tool", () => {
+-  const off = { qr: false, password: false, calc: false, units: false, notes: false, timer: false };
+-  const s = SolSettings.normalize({ tools: off });
+-  assert.strictEqual(Object.values(s.tools).filter(Boolean).length, 1);
+-  assert.strictEqual(SolSettings.normalize({ tools: { ...off, timer: true } }).tools.qr, false);
+-});
+-
+-console.log(process.exitCode ? "FAILED" : `OK - ${count} checks passed`);
+-- 
+2.43.0
+

@@ -1,0 +1,80 @@
+From ef9da785e97ef32d94cf2d2e65802e46bf9f3870 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Sun, 29 Nov 2026 16:30:20 +0000
+Subject: [PATCH] Sol: set vendor, app basename and Windows company name to Sol
+
+- browser/moz.configure: MOZ_APP_VENDOR and --with-app-basename are implied
+  as "Sol". --with-app-name is pinned to "firefox" because it defaults to the
+  lowercase basename; the exe rename belongs to a later patch.
+- browser/app/module.ver, browser/app/pbproxy/module.ver: CompanyName=Sol.
+  Copyright and trademark lines are unchanged.
+- browser/app/firefox.exe.manifest: assembly name and description are "Sol".
+
+NSIS and branding.nsi are not touched.
+---
+ browser/app/firefox.exe.manifest | 4 ++--
+ browser/app/module.ver           | 2 +-
+ browser/app/pbproxy/module.ver   | 2 +-
+ browser/moz.configure            | 9 ++++++++-
+ 4 files changed, 12 insertions(+), 5 deletions(-)
+
+diff --git a/browser/app/firefox.exe.manifest b/browser/app/firefox.exe.manifest
+index 995b2fc869..dab867c76d 100644
+--- a/browser/app/firefox.exe.manifest
++++ b/browser/app/firefox.exe.manifest
+@@ -3,10 +3,10 @@
+ <assemblyIdentity
+         version="1.0.0.0"
+         processorArchitecture="*"
+-        name="Firefox"
++        name="Sol"
+         type="win32"
+ />
+-<description>Firefox</description>
++<description>Sol</description>
+ <dependency>
+         <dependentAssembly>
+                 <assemblyIdentity
+diff --git a/browser/app/module.ver b/browser/app/module.ver
+index 5ef8d2a02a..8f10ec9d8f 100644
+--- a/browser/app/module.ver
++++ b/browser/app/module.ver
+@@ -1,4 +1,4 @@
+-WIN32_MODULE_COMPANYNAME=Mozilla Corporation
++WIN32_MODULE_COMPANYNAME=Sol
+ WIN32_MODULE_COPYRIGHT=©Firefox and Mozilla Developers; available under the MPL 2 license.
+ WIN32_MODULE_PRODUCTVERSION=@MOZ_APP_WINVERSION@
+ WIN32_MODULE_PRODUCTVERSION_STRING=@MOZ_APP_VERSION@
+diff --git a/browser/app/pbproxy/module.ver b/browser/app/pbproxy/module.ver
+index 5ef8d2a02a..8f10ec9d8f 100644
+--- a/browser/app/pbproxy/module.ver
++++ b/browser/app/pbproxy/module.ver
+@@ -1,4 +1,4 @@
+-WIN32_MODULE_COMPANYNAME=Mozilla Corporation
++WIN32_MODULE_COMPANYNAME=Sol
+ WIN32_MODULE_COPYRIGHT=©Firefox and Mozilla Developers; available under the MPL 2 license.
+ WIN32_MODULE_PRODUCTVERSION=@MOZ_APP_WINVERSION@
+ WIN32_MODULE_PRODUCTVERSION_STRING=@MOZ_APP_VERSION@
+diff --git a/browser/moz.configure b/browser/moz.configure
+index 3ea3d88b93..122b83f745 100644
+--- a/browser/moz.configure
++++ b/browser/moz.configure
+@@ -11,7 +11,14 @@ imply_option("MOZ_NORMANDY", True)
+ imply_option("MOZ_PROFILE_MIGRATOR", True)
+ 
+ 
+-imply_option("MOZ_APP_VENDOR", "Mozilla")
++# Sol identity (patch 0015). MOZ_APP_VENDOR must be changed here, not in a
++# mozconfig: an explicit MOZ_APP_VENDOR conflicts with this imply_option.
++imply_option("MOZ_APP_VENDOR", "Sol")
++imply_option("--with-app-basename", "Sol")
++# --with-app-name defaults to MOZ_APP_BASENAME.lower() (js/moz.configure), so
++# changing the basename alone would rename firefox.exe to sol.exe. That rename
++# is patch 0016; until then pin the program name to its current value.
++imply_option("--with-app-name", "firefox")
+ imply_option("MOZ_APP_ID", "{ec8030f7-c20a-464f-9b0e-13a3a9e97384}")
+ # Include the DevTools client, not just the server (which is the default)
+ imply_option("MOZ_DEVTOOLS", "all")
+-- 
+2.43.0
+

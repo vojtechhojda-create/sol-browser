@@ -1,0 +1,173 @@
+From 9845d9e652ae62f1d03bb5e45722a480fdb9af63 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Mon, 30 Nov 2026 11:47:01 +0000
+Subject: [PATCH] Sol: move Sol texts to browser/sol.ftl
+
+- Add browser/locales/en-US/browser/sol.ftl and move the strings of the Sol
+  About dialog section there from aboutDialog.ftl. aboutDialog.ftl is again
+  identical to upstream.
+- about:sol (sol.html): title, tagline, tips and the logo label are Fluent
+  strings now, loaded with brand.ftl and sol.ftl. No visible English text is
+  left in the page.
+- aboutDialog.xhtml links sol.ftl.
+
+The file is packaged by the existing browser/**/*.ftl rule and is covered by
+l10n.toml. No Firefox string was changed. The New Tab tagline (CSS content)
+and the Sol Ad Block pages (extension pages cannot use Fluent) are not part
+of this patch.
+---
+ browser/base/content/aboutDialog.js           |  2 +-
+ browser/base/content/aboutDialog.xhtml        |  1 +
+ browser/components/sol/sol.html               | 14 ++++---
+ browser/locales/en-US/browser/aboutDialog.ftl | 22 ----------
+ browser/locales/en-US/browser/sol.ftl         | 40 +++++++++++++++++++
+ 5 files changed, 50 insertions(+), 29 deletions(-)
+ create mode 100644 browser/locales/en-US/browser/sol.ftl
+
+diff --git a/browser/base/content/aboutDialog.js b/browser/base/content/aboutDialog.js
+index 3d446d9478..bca63cfcbe 100644
+--- a/browser/base/content/aboutDialog.js
++++ b/browser/base/content/aboutDialog.js
+@@ -155,7 +155,7 @@ function init() {
+ }
+ 
+ // Fills in the small Sol section. The labels and status words are Fluent
+-// strings in aboutDialog.ftl; only data (versions, channel and add-on names)
++// strings in sol.ftl; only data (versions, channel and add-on names)
+ // is written here.
+ async function populateSolInfo() {
+   const XHTML_NS = "http://www.w3.org/1999/xhtml";
+diff --git a/browser/base/content/aboutDialog.xhtml b/browser/base/content/aboutDialog.xhtml
+index 8cfc2492d7..cf231fd58e 100644
+--- a/browser/base/content/aboutDialog.xhtml
++++ b/browser/base/content/aboutDialog.xhtml
+@@ -35,6 +35,7 @@
+ 
+     <html:link rel="localization" href="branding/brand.ftl"/>
+     <html:link rel="localization" href="browser/aboutDialog.ftl"/>
++    <html:link rel="localization" href="browser/sol.ftl"/>
+   </linkset>
+ 
+   <html:div id="aboutDialogContainer">
+diff --git a/browser/components/sol/sol.html b/browser/components/sol/sol.html
+index 24b18961d1..c3a8d5f82c 100644
+--- a/browser/components/sol/sol.html
++++ b/browser/components/sol/sol.html
+@@ -6,18 +6,20 @@
+   <head>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1" />
+-    <title>Sol</title>
++    <title data-l10n-id="sol-page-title"></title>
++    <link rel="localization" href="branding/brand.ftl" />
++    <link rel="localization" href="browser/sol.ftl" />
+     <link rel="stylesheet" href="chrome://browser/content/sol/sol.css" />
+   </head>
+   <body>
+     <main>
+-      <svg class="logo" viewBox="140 140 744 744" role="img" aria-label="Sol">
++      <svg class="logo" viewBox="140 140 744 744" role="img" data-l10n-id="sol-page-logo-label">
+         <path class="ring" pathLength="1" d="M 801.8 434.4 A 300 300 0 1 1 589.6 222.2" />
+         <circle class="core" cx="512" cy="512" r="138" />
+         <circle class="dot" cx="724" cy="300" r="48" />
+       </svg>
+ 
+-      <svg class="wordmark" viewBox="620 150 395 220" role="img" aria-label="Sol">
++      <svg class="wordmark" viewBox="620 150 395 220" role="img" data-l10n-id="sol-page-logo-label">
+         <g fill="none" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+           <path class="letter" d="M 712.6 195.5 A 41 41 0 1 0 679 260 A 41 41 0 1 1 645.4 324.5" />
+           <path class="letter-o" d="M 909.8 280 A 57 57 0 1 1 858 228.2" />
+@@ -25,11 +27,11 @@
+         </g>
+       </svg>
+ 
+-      <p class="tagline">Light for the web.</p>
++      <p class="tagline" data-l10n-id="sol-tagline"></p>
+ 
+       <ul class="tips">
+-        <li><strong>Sol Ad Block</strong> has a button in the toolbar. You can pause it for a single site.</li>
+-        <li><strong>Themes:</strong> Sol Dark, Sol Light and the wave variants are in Add-ons and themes.</li>
++        <li data-l10n-id="sol-page-tip-adblock"></li>
++        <li data-l10n-id="sol-page-tip-themes"></li>
+       </ul>
+     </main>
+   </body>
+diff --git a/browser/locales/en-US/browser/aboutDialog.ftl b/browser/locales/en-US/browser/aboutDialog.ftl
+index 6ff64ea524..d0357aa57a 100644
+--- a/browser/locales/en-US/browser/aboutDialog.ftl
++++ b/browser/locales/en-US/browser/aboutDialog.ftl
+@@ -111,25 +111,3 @@ aboutdialog-version-arch = { $version } ({ $arch })
+ #   $isodate (String): date in ISO format, e.g. 2019-01-16
+ #   $arch (String): name of the architecture (arm, aarch64, etc.)
+ aboutdialog-version-arch-nightly = { $version } ({ $isodate }) ({ $arch })
+-
+-## Sol section of the About dialog.
+-
+-sol-about-heading = { -brand-short-name }
+-sol-about-version-label = { -brand-short-name } version
+-sol-about-engine-label = Engine version
+-sol-about-build-channel-label = Build channel
+-sol-about-update-channel-label = Update channel
+-sol-about-adblock-label = { -brand-short-name } Ad Block status
+-sol-about-themes-label = Themes
+-sol-about-unknown = Unknown
+-
+-# Variables:
+-#   $version (String): version of the Gecko engine, e.g. 153.8.0
+-sol-about-engine-value = Gecko { $version }
+-
+-sol-about-adblock-enabled = Enabled
+-sol-about-adblock-disabled = Disabled
+-sol-about-adblock-not-installed = Not installed
+-
+-# Shown after the name of the theme that is currently in use.
+-sol-about-theme-active = (active)
+diff --git a/browser/locales/en-US/browser/sol.ftl b/browser/locales/en-US/browser/sol.ftl
+new file mode 100644
+index 0000000000..79d7c0a14f
+--- /dev/null
++++ b/browser/locales/en-US/browser/sol.ftl
+@@ -0,0 +1,40 @@
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++## Texts of the Sol interface. Strings from Firefox are not copied here.
++
++## Sol section of the About dialog.
++
++sol-about-heading = { -brand-short-name }
++sol-about-version-label = { -brand-short-name } version
++sol-about-engine-label = Engine version
++sol-about-build-channel-label = Build channel
++sol-about-update-channel-label = Update channel
++sol-about-adblock-label = { -brand-short-name } Ad Block status
++sol-about-themes-label = Themes
++sol-about-unknown = Unknown
++
++# Variables:
++#   $version (String): version of the Gecko engine, e.g. 153.8.0
++sol-about-engine-value = Gecko { $version }
++
++sol-about-adblock-enabled = Enabled
++sol-about-adblock-disabled = Disabled
++sol-about-adblock-not-installed = Not installed
++
++# Shown after the name of the theme that is currently in use.
++sol-about-theme-active = (active)
++
++## The about:sol page.
++
++sol-page-title = { -brand-short-name }
++
++# Accessible name of the logo and the wordmark.
++sol-page-logo-label =
++    .aria-label = { -brand-short-name }
++
++sol-tagline = Light for the web.
++
++sol-page-tip-adblock = <strong>{ -brand-short-name } Ad Block</strong> has a button in the toolbar. You can pause it for a single site.
++sol-page-tip-themes = <strong>Themes:</strong> Sol Dark, Sol Light and the wave variants are in Add-ons and themes.
+-- 
+2.43.0
+

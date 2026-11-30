@@ -1,0 +1,86 @@
+From d079ddd7da52f4da0ee5adc7941b7c02c9583234 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Sun, 29 Nov 2026 17:18:42 +0000
+Subject: [PATCH] Sol: Sol menu button icon and Sol Ad Block icon
+
+- Add browser/themes/shared/icons/sol-menu.svg (the Sol mark at toolbar size)
+  and register it as chrome://browser/skin/sol-menu.svg.
+- toolbarbutton-icons.css: #PanelUI-menu-button uses sol-menu.svg, also in
+  the badged states. menu.svg and menu-badged.svg are left unchanged because
+  other UI (e.g. moz-page-nav) uses them as a generic hamburger icon.
+- sol-adblock.svg: shield in the toolbar icon colour with a Sol orange disc.
+
+The ring and disc follow the theme icon colour (context-fill), the orange
+(#E8691A) keeps at least 3:1 contrast on the light and dark toolbars.
+Menu behaviour and toolbar layout are unchanged.
+---
+ .../extensions/sol-adblock/extension/icons/sol-adblock.svg | 2 +-
+ browser/themes/shared/icons/sol-menu.svg                   | 7 +++++++
+ browser/themes/shared/jar.inc.mn                           | 1 +
+ browser/themes/shared/toolbarbutton-icons.css              | 6 ++++--
+ 4 files changed, 13 insertions(+), 3 deletions(-)
+ create mode 100644 browser/themes/shared/icons/sol-menu.svg
+
+diff --git a/browser/extensions/sol-adblock/extension/icons/sol-adblock.svg b/browser/extensions/sol-adblock/extension/icons/sol-adblock.svg
+index 402e7dff11..78f2ff9aa3 100644
+--- a/browser/extensions/sol-adblock/extension/icons/sol-adblock.svg
++++ b/browser/extensions/sol-adblock/extension/icons/sol-adblock.svg
+@@ -3,5 +3,5 @@
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="context-fill #A89B8E" fill-opacity="context-fill-opacity">
+   <path d="M8 1.2 13.5 3v4.4c0 3.2-2.2 5.7-5.5 7.4-3.3-1.7-5.5-4.2-5.5-7.4V3L8 1.2Zm0 1.6L4 4.1v3.3c0 2.3 1.5 4.2 4 5.7 2.5-1.5 4-3.4 4-5.7V4.1L8 2.8Z"/>
+-  <circle cx="8" cy="7.4" r="1.9"/>
++  <circle cx="8" cy="7.4" r="1.9" fill="#E8691A" fill-opacity="1"/>
+ </svg>
+diff --git a/browser/themes/shared/icons/sol-menu.svg b/browser/themes/shared/icons/sol-menu.svg
+new file mode 100644
+index 0000000000..5450ae5747
+--- /dev/null
++++ b/browser/themes/shared/icons/sol-menu.svg
+@@ -0,0 +1,7 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="120 120 784 784" fill="context-fill" fill-opacity="context-fill-opacity">
++  <path d="M 801.8 434.4 A 300 300 0 1 1 589.6 222.2" fill="none" stroke="#E8691A" stroke-width="112" stroke-linecap="round"/>
++  <circle cx="512" cy="512" r="138"/>
++</svg>
+diff --git a/browser/themes/shared/jar.inc.mn b/browser/themes/shared/jar.inc.mn
+index 7892988bd5..3953854624 100644
+--- a/browser/themes/shared/jar.inc.mn
++++ b/browser/themes/shared/jar.inc.mn
+@@ -233,6 +233,7 @@
+   skin/classic/browser/mail.svg                       (../shared/icons/mail.svg)
+   skin/classic/browser/menu.svg                       (../shared/icons/menu.svg)
+   skin/classic/browser/menu-badged.svg                (../shared/icons/menu-badged.svg)
++  skin/classic/browser/sol-menu.svg                   (../shared/icons/sol-menu.svg)
+   skin/classic/browser/new-tab.svg                    (../shared/icons/new-tab.svg)
+   skin/classic/browser/notification-fill-12.svg       (../shared/icons/notification-fill-12.svg)
+   skin/classic/browser/open.svg                       (../shared/icons/open.svg)
+diff --git a/browser/themes/shared/toolbarbutton-icons.css b/browser/themes/shared/toolbarbutton-icons.css
+index 46f86c233d..cadf2b0dea 100644
+--- a/browser/themes/shared/toolbarbutton-icons.css
++++ b/browser/themes/shared/toolbarbutton-icons.css
+@@ -142,7 +142,7 @@
+ }
+ 
+ #PanelUI-menu-button {
+-  list-style-image: url("chrome://browser/skin/menu.svg");
++  list-style-image: url("chrome://browser/skin/sol-menu.svg");
+ }
+ 
+ #PanelUI-menu-button[badge-status="update-available"],
+@@ -153,7 +153,9 @@
+ #PanelUI-menu-button[badge-status="update-unsupported"],
+ #PanelUI-menu-button[badge-status="addon-alert"],
+ #PanelUI-menu-button[badge-status="fxa-needs-authentication"] {
+-  list-style-image: url("chrome://browser/skin/menu-badged.svg");
++  /* The Sol mark has an open gap in its top-right where the badge is drawn,
++   * so it needs no separate badged variant. */
++  list-style-image: url("chrome://browser/skin/sol-menu.svg");
+ }
+ 
+ #cut-button {
+-- 
+2.43.0
+

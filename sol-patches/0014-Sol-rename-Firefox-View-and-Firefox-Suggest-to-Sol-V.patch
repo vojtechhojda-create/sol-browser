@@ -1,0 +1,49 @@
+From ad49176fc17850fc5b273e9b78a3dcc271904891 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Mon, 30 Nov 2026 12:45:52 +0000
+Subject: [PATCH] Sol: rename Firefox View and Firefox Suggest to Sol View and
+ Sol Suggest
+
+Both names are Fluent brand terms in toolkit/branding/brandings.ftl, and all
+user-facing strings use them as { -firefoxview-brand-name } and
+{ -firefox-suggest-brand-name }. Changing the two term values renames them
+everywhere the user sees them (tab and toolbar label, menu and quick actions,
+page title, settings, policies description, urlbar group label).
+
+Only these two values and their translator comments change. Component, term
+and message identifiers, prefs, about:firefoxview, URLs, telemetry and
+backend are not touched, and neither are other locales or the other Firefox
+terms in the file (Home, Labs, Relay, Mozilla account).
+---
+ toolkit/locales/en-US/toolkit/branding/brandings.ftl | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/toolkit/locales/en-US/toolkit/branding/brandings.ftl b/toolkit/locales/en-US/toolkit/branding/brandings.ftl
+index 97f695334a..7327f5f946 100644
+--- a/toolkit/locales/en-US/toolkit/branding/brandings.ftl
++++ b/toolkit/locales/en-US/toolkit/branding/brandings.ftl
+@@ -40,17 +40,17 @@
+ # The particle "by" can be localized, "Fakespot" and "Mozilla" should not be localized or transliterated.
+ -fakespot-brand-full-name = Fakespot by Mozilla
+ 
+-# “Suggest” can be localized, “Firefox” must be treated as a brand
++# “Suggest” can be localized, “Sol” must be treated as a brand
+ # and kept in English.
+--firefox-suggest-brand-name = Firefox Suggest
++-firefox-suggest-brand-name = Sol Suggest
+ 
+ # ”Home" can be localized, “Firefox” must be treated as a brand
+ # and kept in English.
+ -firefox-home-brand-name = Firefox Home
+ 
+-# View" can be localized, “Firefox” must be treated as a brand
++# View" can be localized, “Sol” must be treated as a brand
+ # and kept in English.
+--firefoxview-brand-name = Firefox View
++-firefoxview-brand-name = Sol View
+ 
+ # Firefox Labs is the name for a page in Settings to allow users to learn about
+ # experimental and in-development features, and turn those features on and off.
+-- 
+2.43.0
+

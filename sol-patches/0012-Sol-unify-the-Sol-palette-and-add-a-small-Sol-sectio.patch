@@ -1,0 +1,356 @@
+From 543f8009c219179523b9e367727a85666a465cf5 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Mon, 30 Nov 2026 04:57:21 +0000
+Subject: [PATCH] Sol: unify the Sol palette and add a small Sol section to the
+ About dialog
+
+Palette: the values of the Sol Light and Sol Dark themes are the reference.
+New Tab used slightly different ones, so _sol.scss and the compiled
+activity-stream.css now use background #FBF7F2 / #171310 and text #171310.
+
+About dialog:
+- aboutDialog.css: Sol palette tokens, light and dark. Background, text,
+  links (darker accent for text contrast), the bottom separator and the new
+  Sol section use them. High contrast mode keeps the system colors.
+- aboutDialog.xhtml, aboutDialog.js: a small "Sol" section with the Sol
+  version, engine version, build channel, update channel, Sol Ad Block
+  status and the Sol themes. The Ad Block status is the state of the
+  extension, not its on/off switch.
+- aboutDialog.ftl: all labels and status words are Fluent strings.
+- firefox.js: pref browser.sol.version supplies the Sol version.
+
+Update behaviour, Mozilla accounts and legal texts are not changed.
+---
+ browser/app/profile/firefox.js                |  3 +
+ browser/base/content/aboutDialog.css          | 72 ++++++++++++++++-
+ browser/base/content/aboutDialog.js           | 78 +++++++++++++++++++
+ browser/base/content/aboutDialog.xhtml        | 18 +++++
+ .../newtab/content-src/styles/_sol.scss       | 10 +--
+ .../extensions/newtab/css/activity-stream.css | 10 +--
+ browser/locales/en-US/browser/aboutDialog.ftl | 22 ++++++
+ 7 files changed, 200 insertions(+), 13 deletions(-)
+
+diff --git a/browser/app/profile/firefox.js b/browser/app/profile/firefox.js
+index d55a5b052a..3c3d103305 100644
+--- a/browser/app/profile/firefox.js
++++ b/browser/app/profile/firefox.js
+@@ -79,6 +79,9 @@ pref("extensions.dataCollectionPermissions.enabled", true);
+ // Dictionary download preference
+ pref("browser.dictionaries.download.url", "https://addons.mozilla.org/%LOCALE%/firefox/language-tools/");
+ 
++// Sol: version shown in the About dialog.
++pref("browser.sol.version", "0.8.0-alpha");
++
+ // At startup, should we check to see if the installation
+ // date is older than some threshold
+ pref("app.update.checkInstallTime", true);
+diff --git a/browser/base/content/aboutDialog.css b/browser/base/content/aboutDialog.css
+index 017125bc25..3eb725eb6f 100644
+--- a/browser/base/content/aboutDialog.css
++++ b/browser/base/content/aboutDialog.css
+@@ -8,6 +8,29 @@
+      across screens with different device DPI, which may cause font metrics
+      to round differently. */
+   line-height: 1.5;
++
++  /* Sol palette. These are the values of the Sol Light and Sol Dark themes
++     and of the New Tab page. --sol-accent-text is a darker accent for text
++     on the light background. */
++  --sol-bg: #FBF7F2;
++  --sol-text: #171310;
++  --sol-muted: #7A6D61;
++  --sol-border: #DDD2C5;
++  --sol-accent-text: #A8470A;
++
++  @media (prefers-color-scheme: dark) {
++    --sol-bg: #171310;
++    --sol-text: #F5F7FA;
++    --sol-muted: #A89B8E;
++    --sol-border: #3A3028;
++    --sol-accent-text: #FF8A3D;
++  }
++
++  /* With a high contrast setting the system colors stay in charge. */
++  @media not (prefers-contrast) {
++    background-color: var(--sol-bg);
++    color: var(--sol-text);
++  }
+ }
+ 
+ #aboutDialogContainer {
+@@ -57,8 +80,10 @@
+   padding: 15px 10px 0;
+   min-height: 52px;
+ 
+-  @media (prefers-contrast) {
+-    border-top: 1px solid;
++  border-top: 1px solid;
++
++  @media not (prefers-contrast) {
++    border-top-color: var(--sol-border);
+   }
+ }
+ 
+@@ -117,7 +142,7 @@
+ 
+ .text-link {
+   @media not (prefers-contrast) {
+-    color: inherit !important;
++    color: var(--sol-accent-text) !important;
+   }
+ 
+   description > & {
+@@ -178,3 +203,44 @@
+     content: url("chrome://global/skin/icons/loading.svg");
+   }
+ }
++
++#solInfo {
++  margin-top: 10px;
++  padding: 10px 12px;
++  border: 1px solid;
++  border-radius: 8px;
++  line-height: normal;
++
++  @media not (prefers-contrast) {
++    border-color: var(--sol-border);
++  }
++}
++
++#solInfoHeading {
++  margin: 0 0 6px;
++  font-size: 100%;
++  font-weight: var(--font-weight-bold);
++
++  @media not (prefers-contrast) {
++    color: var(--sol-accent-text);
++  }
++}
++
++#solInfoList {
++  display: grid;
++  grid-template-columns: max-content 1fr;
++  gap: 2px 12px;
++  margin: 0;
++
++  & > dt {
++    @media not (prefers-contrast) {
++      color: var(--sol-muted);
++    }
++  }
++
++  & > dd {
++    margin: 0;
++    user-select: text;
++    cursor: text;
++  }
++}
+diff --git a/browser/base/content/aboutDialog.js b/browser/base/content/aboutDialog.js
+index f6e1391baf..3d446d9478 100644
+--- a/browser/base/content/aboutDialog.js
++++ b/browser/base/content/aboutDialog.js
+@@ -150,6 +150,84 @@ function init() {
+       onUnload(e);
+     });
+   }
++
++  populateSolInfo().catch(console.error);
++}
++
++// Fills in the small Sol section. The labels and status words are Fluent
++// strings in aboutDialog.ftl; only data (versions, channel and add-on names)
++// is written here.
++async function populateSolInfo() {
++  const XHTML_NS = "http://www.w3.org/1999/xhtml";
++  let setL10n = (id, l10nId, args) =>
++    document.l10n.setAttributes(document.getElementById(id), l10nId, args);
++  let setTextOrUnknown = (id, text) => {
++    if (text) {
++      document.getElementById(id).textContent = text;
++    } else {
++      setL10n(id, "sol-about-unknown");
++    }
++  };
++
++  setTextOrUnknown(
++    "solVersion",
++    Services.prefs.getStringPref("browser.sol.version", "")
++  );
++  setL10n("solEngineVersion", "sol-about-engine-value", {
++    version: Services.appinfo.platformVersion,
++  });
++  setTextOrUnknown("solBuildChannel", AppConstants.MOZ_UPDATE_CHANNEL);
++
++  try {
++    let { UpdateUtils: solUpdateUtils } = ChromeUtils.importESModule(
++      "resource://gre/modules/UpdateUtils.sys.mjs"
++    );
++    setTextOrUnknown("solUpdateChannel", solUpdateUtils.UpdateChannel);
++  } catch (ex) {
++    // Builds without the updater do not ship this module.
++    setL10n("solUpdateChannel", "sol-about-unknown");
++  }
++
++  try {
++    let { AddonManager } = ChromeUtils.importESModule(
++      "resource://gre/modules/AddonManager.sys.mjs"
++    );
++
++    // This is the state of the extension. The on/off switch for blocking is
++    // stored inside the extension and is not shown here.
++    let adBlock = await AddonManager.getAddonByID("sol-adblock@sol-browser");
++    setL10n(
++      "solAdBlockStatus",
++      !adBlock
++        ? "sol-about-adblock-not-installed"
++        : adBlock.isActive
++          ? "sol-about-adblock-enabled"
++          : "sol-about-adblock-disabled"
++    );
++
++    let themes = (await AddonManager.getAddonsByTypes(["theme"]))
++      .filter(theme => /^sol-.+@sol-browser$/.test(theme.id))
++      .sort((a, b) => a.name.localeCompare(b.name));
++    if (!themes.length) {
++      setL10n("solThemes", "sol-about-unknown");
++    } else {
++      let themesField = document.getElementById("solThemes");
++      for (let theme of themes) {
++        let line = document.createElementNS(XHTML_NS, "div");
++        line.append(theme.name);
++        if (theme.isActive) {
++          let active = document.createElementNS(XHTML_NS, "span");
++          document.l10n.setAttributes(active, "sol-about-theme-active");
++          line.append(" ", active);
++        }
++        themesField.append(line);
++      }
++    }
++  } catch (ex) {
++    console.error(ex);
++    setL10n("solAdBlockStatus", "sol-about-unknown");
++    setL10n("solThemes", "sol-about-unknown");
++  }
+ }
+ 
+ init();
+diff --git a/browser/base/content/aboutDialog.xhtml b/browser/base/content/aboutDialog.xhtml
+index 3ffd464b96..8cfc2492d7 100644
+--- a/browser/base/content/aboutDialog.xhtml
++++ b/browser/base/content/aboutDialog.xhtml
+@@ -133,6 +133,24 @@
+             <label is="text-link" href="https://www.mozilla.org/contribute/?utm_source=firefox-browser&#38;utm_medium=firefox-desktop&#38;utm_campaign=about-dialog" data-l10n-name="helpus-getInvolvedLink"/>
+           </description>
+         </vbox>
++
++        <html:div id="solInfo" role="group" aria-labelledby="solInfoHeading">
++          <html:h2 id="solInfoHeading" data-l10n-id="sol-about-heading"/>
++          <html:dl id="solInfoList">
++            <html:dt data-l10n-id="sol-about-version-label"/>
++            <html:dd id="solVersion"/>
++            <html:dt data-l10n-id="sol-about-engine-label"/>
++            <html:dd id="solEngineVersion"/>
++            <html:dt data-l10n-id="sol-about-build-channel-label"/>
++            <html:dd id="solBuildChannel"/>
++            <html:dt data-l10n-id="sol-about-update-channel-label"/>
++            <html:dd id="solUpdateChannel"/>
++            <html:dt data-l10n-id="sol-about-adblock-label"/>
++            <html:dd id="solAdBlockStatus"/>
++            <html:dt data-l10n-id="sol-about-themes-label"/>
++            <html:dd id="solThemes"/>
++          </html:dl>
++        </html:div>
+       </vbox>
+     </hbox>
+     <vbox id="bottomBox">
+diff --git a/browser/extensions/newtab/content-src/styles/_sol.scss b/browser/extensions/newtab/content-src/styles/_sol.scss
+index b15eceac7c..fcc6f5df6e 100644
+--- a/browser/extensions/newtab/content-src/styles/_sol.scss
++++ b/browser/extensions/newtab/content-src/styles/_sol.scss
+@@ -4,11 +4,11 @@
+ 
+ /* Sol: default New Tab look. Mirrors content-src/styles/_sol.scss. */
+ :root {
+-  --sol-bg: #FAF7F2;
+-  --sol-text: #111318;
++  --sol-bg: #FBF7F2;
++  --sol-text: #171310;
+   --sol-text-muted: color-mix(in srgb, var(--sol-text) 62%, var(--sol-bg));
+-  --sol-logo-core: #111318;
+-  --sol-logo-dot: #111318;
++  --sol-logo-core: #171310;
++  --sol-logo-dot: #171310;
+   --sol-mark: url("chrome://newtab/content/data/content/assets/sol-mark.svg");
+   --sol-waves: url("chrome://newtab/content/data/content/assets/sol-waves-light.svg");
+   --newtab-background-color: var(--sol-bg);
+@@ -16,7 +16,7 @@
+ }
+ 
+ :root[lwt-newtab-brighttext] {
+-  --sol-bg: #111318;
++  --sol-bg: #171310;
+   --sol-text: #F5F7FA;
+   --sol-logo-core: #F5F7FA;
+   --sol-logo-dot: #FFC94A;
+diff --git a/browser/extensions/newtab/css/activity-stream.css b/browser/extensions/newtab/css/activity-stream.css
+index d6aa5ea72e..543d615d35 100644
+--- a/browser/extensions/newtab/css/activity-stream.css
++++ b/browser/extensions/newtab/css/activity-stream.css
+@@ -16993,11 +16993,11 @@ hr {
+ }
+ /* Sol: default New Tab look. Mirrors content-src/styles/_sol.scss. */
+ :root {
+-  --sol-bg: #FAF7F2;
+-  --sol-text: #111318;
++  --sol-bg: #FBF7F2;
++  --sol-text: #171310;
+   --sol-text-muted: color-mix(in srgb, var(--sol-text) 62%, var(--sol-bg));
+-  --sol-logo-core: #111318;
+-  --sol-logo-dot: #111318;
++  --sol-logo-core: #171310;
++  --sol-logo-dot: #171310;
+   --sol-mark: url("chrome://newtab/content/data/content/assets/sol-mark.svg");
+   --sol-waves: url("chrome://newtab/content/data/content/assets/sol-waves-light.svg");
+   --newtab-background-color: var(--sol-bg);
+@@ -17005,7 +17005,7 @@ hr {
+ }
+ 
+ :root[lwt-newtab-brighttext] {
+-  --sol-bg: #111318;
++  --sol-bg: #171310;
+   --sol-text: #F5F7FA;
+   --sol-logo-core: #F5F7FA;
+   --sol-logo-dot: #FFC94A;
+diff --git a/browser/locales/en-US/browser/aboutDialog.ftl b/browser/locales/en-US/browser/aboutDialog.ftl
+index d0357aa57a..6ff64ea524 100644
+--- a/browser/locales/en-US/browser/aboutDialog.ftl
++++ b/browser/locales/en-US/browser/aboutDialog.ftl
+@@ -111,3 +111,25 @@ aboutdialog-version-arch = { $version } ({ $arch })
+ #   $isodate (String): date in ISO format, e.g. 2019-01-16
+ #   $arch (String): name of the architecture (arm, aarch64, etc.)
+ aboutdialog-version-arch-nightly = { $version } ({ $isodate }) ({ $arch })
++
++## Sol section of the About dialog.
++
++sol-about-heading = { -brand-short-name }
++sol-about-version-label = { -brand-short-name } version
++sol-about-engine-label = Engine version
++sol-about-build-channel-label = Build channel
++sol-about-update-channel-label = Update channel
++sol-about-adblock-label = { -brand-short-name } Ad Block status
++sol-about-themes-label = Themes
++sol-about-unknown = Unknown
++
++# Variables:
++#   $version (String): version of the Gecko engine, e.g. 153.8.0
++sol-about-engine-value = Gecko { $version }
++
++sol-about-adblock-enabled = Enabled
++sol-about-adblock-disabled = Disabled
++sol-about-adblock-not-installed = Not installed
++
++# Shown after the name of the theme that is currently in use.
++sol-about-theme-active = (active)
+-- 
+2.43.0
+

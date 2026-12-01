@@ -1,0 +1,271 @@
+From 14623768e991e9a38dec6bbcda543e9fc3270063 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Tue, 1 Dec 2026 10:45:50 +0000
+Subject: [PATCH] Sol: Sol menu panel view, motion and rounded panel
+
+The main menu keeps its host (panel#appMenu-popup, panelmultiview, PanelUI
+open/close/anchor logic) but shows a new main view, sol-mainView, with the
+Sol items: new tab, new window, private window, theme settings, shortcuts
+(disabled until sol://shortcuts exists), screenshot, import data, settings,
+About Sol. The Firefox main view and all other views stay in the view cache.
+PanelUI listens to commands of the Sol view and handles the items that have
+no command element (theme settings, settings, About).
+
+sol-menu.css sets panel and item radii and the 150-250 ms transitions from
+the Sol tokens and adds hover/press feedback to the nav-bar buttons.
+
+Not in this patch: animated tab highlight (tabs use background images, which
+cannot be animated; moves to the Spaces patch), Space switch, sidebar
+collapse and Command Bar animations (the features do not exist yet), reload
+and stop icons, context menu restyling.
+---
+ .../base/content/appmenu-viewcache.inc.xhtml  | 48 ++++++++++++++++++
+ .../customizableui/content/panelUI.inc.xhtml  |  2 +-
+ .../customizableui/content/panelUI.js         | 23 ++++++++-
+ browser/locales/en-US/browser/appmenu.ftl     | 13 +++++
+ browser/themes/shared/browser-shared.css      |  1 +
+ browser/themes/shared/jar.inc.mn              |  1 +
+ browser/themes/shared/sol-menu.css            | 49 +++++++++++++++++++
+ 7 files changed, 135 insertions(+), 2 deletions(-)
+ create mode 100644 browser/themes/shared/sol-menu.css
+
+diff --git a/browser/base/content/appmenu-viewcache.inc.xhtml b/browser/base/content/appmenu-viewcache.inc.xhtml
+index 4f1a7223..71178de5 100644
+--- a/browser/base/content/appmenu-viewcache.inc.xhtml
++++ b/browser/base/content/appmenu-viewcache.inc.xhtml
+@@ -3,6 +3,54 @@
+ # file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ 
+ <html:template id="appMenu-viewCache">
++  <!-- Sol: the main view of the Sol menu. The old appMenu-mainView stays in the
++       cache untouched because PanelUI still refers to its elements. -->
++  <panelview id="sol-mainView" class="PanelUI-subView sol-menu"
++             lockpanelvertical="true">
++    <vbox class="panel-subview-body">
++      <toolbarbutton id="sol-menu-new-tab"
++                     class="subviewbutton"
++                     data-l10n-id="appmenuitem-new-tab"
++                     key="key_newNavigatorTab"
++                     command="cmd_newNavigatorTab"/>
++      <toolbarbutton id="sol-menu-new-window"
++                     class="subviewbutton"
++                     data-l10n-id="appmenuitem-new-window"
++                     key="key_newNavigator"
++                     command="cmd_newNavigator"/>
++      <toolbarbutton id="sol-menu-new-private-window"
++                     class="subviewbutton"
++                     data-l10n-id="appmenuitem-new-private-window"
++                     key="key_privatebrowsing"
++                     command="Tools:PrivateBrowsing"/>
++      <toolbarseparator/>
++      <toolbarbutton id="sol-menu-theme-settings"
++                     class="subviewbutton"
++                     data-l10n-id="sol-menu-theme-settings"/>
++      <!-- Disabled until the sol://shortcuts page exists. -->
++      <toolbarbutton id="sol-menu-shortcuts"
++                     class="subviewbutton"
++                     data-l10n-id="sol-menu-shortcuts"
++                     disabled="true"/>
++      <toolbarbutton id="sol-menu-screenshot"
++                     class="subviewbutton"
++                     data-l10n-id="sol-menu-screenshot"
++                     key="key_screenshot"
++                     command="Browser:Screenshot"/>
++      <toolbarbutton id="sol-menu-import-data"
++                     class="subviewbutton"
++                     data-l10n-id="sol-menu-import-data"
++                     command="cmd_file_importFromAnotherBrowser"/>
++      <toolbarseparator/>
++      <toolbarbutton id="sol-menu-settings"
++                     class="subviewbutton"
++                     data-l10n-id="appmenuitem-settings"/>
++      <toolbarbutton id="sol-menu-about"
++                     class="subviewbutton"
++                     data-l10n-id="sol-menu-about"/>
++    </vbox>
++  </panelview>
++
+   <panelview id="appMenu-mainView" class="PanelUI-subView"
+              lockpanelvertical="true">
+     <vbox class="panel-subview-body">
+diff --git a/browser/components/customizableui/content/panelUI.inc.xhtml b/browser/components/customizableui/content/panelUI.inc.xhtml
+index 5c248c0d..4d018957 100644
+--- a/browser/components/customizableui/content/panelUI.inc.xhtml
++++ b/browser/components/customizableui/content/panelUI.inc.xhtml
+@@ -280,7 +280,7 @@
+        position="bottomright topright"
+        hidepopovertail=""
+        noautofocus="true">
+-  <panelmultiview id="appMenu-multiView" mainViewId="appMenu-mainView"
++  <panelmultiview id="appMenu-multiView" mainViewId="sol-mainView"
+                   viewCacheId="appMenu-viewCache">
+   </panelmultiview>
+ </panel>
+diff --git a/browser/components/customizableui/content/panelUI.js b/browser/components/customizableui/content/panelUI.js
+index 4bf7f4fe..15e1e45a 100644
+--- a/browser/components/customizableui/content/panelUI.js
++++ b/browser/components/customizableui/content/panelUI.js
+@@ -196,6 +196,7 @@ const PanelUI = {
+     ).addEventListener("command", this._onLibraryCommand);
+     this.mainView.addEventListener("command", this);
+     this.mainView.addEventListener("ViewShowing", this._onMainViewShow);
++    this.solMainView.addEventListener("command", this);
+     this._eventListenersAdded = true;
+   },
+ 
+@@ -211,6 +212,7 @@ const PanelUI = {
+       "appMenu-libraryView"
+     ).removeEventListener("command", this._onLibraryCommand);
+     this.mainView.removeEventListener("command", this);
++    this.solMainView.removeEventListener("command", this);
+     this._eventListenersAdded = false;
+   },
+ 
+@@ -444,6 +446,16 @@ const PanelUI = {
+       case "appMenu-help-button2":
+         this.showSubView("PanelUI-helpView", target);
+         break;
++      // Sol menu.
++      case "sol-menu-theme-settings":
++        BrowserAddonUI.openAddonsMgr("addons://list/theme");
++        break;
++      case "sol-menu-settings":
++        openPreferences();
++        break;
++      case "sol-menu-about":
++        openAboutDialog();
++        break;
+     }
+   },
+ 
+@@ -1062,6 +1074,15 @@ const PanelUI = {
+     return this._notificationPanel;
+   },
+ 
++  // The main view that is shown in the panel (the Sol menu). mainView below is
++  // the original Firefox main view, which stays in the view cache.
++  get solMainView() {
++    if (!this._solMainView) {
++      this._solMainView = PanelMultiView.getViewNode(document, "sol-mainView");
++    }
++    return this._solMainView;
++  },
++
+   get mainView() {
+     if (!this._mainView) {
+       this._mainView = PanelMultiView.getViewNode(document, "appMenu-mainView");
+@@ -1258,7 +1279,7 @@ const PanelUI = {
+     return iconAnchor || candidate;
+   },
+ 
+-  _ensureShortcutsShown(view = this.mainView) {
++  _ensureShortcutsShown(view = this.solMainView) {
+     if (view.hasAttribute("added-shortcuts")) {
+       return;
+     }
+diff --git a/browser/locales/en-US/browser/appmenu.ftl b/browser/locales/en-US/browser/appmenu.ftl
+index d750b912..3f019737 100644
+--- a/browser/locales/en-US/browser/appmenu.ftl
++++ b/browser/locales/en-US/browser/appmenu.ftl
+@@ -25,6 +25,19 @@ appmenuitem-new-window =
+     .label = New Window
+ appmenuitem-new-private-window =
+     .label = New Private Window
++
++## Sol menu
++
++sol-menu-theme-settings =
++    .label = Theme Settings
++sol-menu-shortcuts =
++    .label = Shortcuts
++sol-menu-screenshot =
++    .label = Screenshot
++sol-menu-import-data =
++    .label = Import Data
++sol-menu-about =
++    .label = About Sol
+ appmenuitem-history =
+   .label = History
+ appmenuitem-tab-groups =
+diff --git a/browser/themes/shared/browser-shared.css b/browser/themes/shared/browser-shared.css
+index eb0e6221..f737f137 100644
+--- a/browser/themes/shared/browser-shared.css
++++ b/browser/themes/shared/browser-shared.css
+@@ -23,6 +23,7 @@
+ @import url("chrome://browser/skin/urlbar/view.css");
+ @import url("chrome://browser/skin/urlbar-searchbar.css");
+ @import url("chrome://browser/skin/sol-tokens.css");
++@import url("chrome://browser/skin/sol-menu.css");
+ @import url("chrome://browser/skin/identity-block/identity-block.css");
+ @import url("chrome://browser/skin/notification-icons.css");
+ @import url("chrome://browser/skin/addon-notification.css");
+diff --git a/browser/themes/shared/jar.inc.mn b/browser/themes/shared/jar.inc.mn
+index 01937142..b54a9a4c 100644
+--- a/browser/themes/shared/jar.inc.mn
++++ b/browser/themes/shared/jar.inc.mn
+@@ -237,6 +237,7 @@
+   skin/classic/browser/sol-back.svg                   (../shared/icons/sol-back.svg)
+   skin/classic/browser/sol-forward.svg                (../shared/icons/sol-forward.svg)
+   skin/classic/browser/sol-tokens.css                 (../shared/sol-tokens.css)
++  skin/classic/browser/sol-menu.css                   (../shared/sol-menu.css)
+   skin/classic/browser/new-tab.svg                    (../shared/icons/new-tab.svg)
+   skin/classic/browser/notification-fill-12.svg       (../shared/icons/notification-fill-12.svg)
+   skin/classic/browser/open.svg                       (../shared/icons/open.svg)
+diff --git a/browser/themes/shared/sol-menu.css b/browser/themes/shared/sol-menu.css
+new file mode 100644
+index 00000000..46c4db3a
+--- /dev/null
++++ b/browser/themes/shared/sol-menu.css
+@@ -0,0 +1,49 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/* Sol menu and Sol motion. Colours come from the active theme, shape and
++ * timing from the Sol tokens (sol-tokens.css). Only transform, opacity and
++ * background colour are animated. With prefers-reduced-motion the tokens make
++ * every duration practically zero. */
++
++#appMenu-popup {
++  --panel-border-radius: var(--sol-radius-large);
++  --panel-padding: var(--sol-space-2);
++}
++
++panel#appMenu-popup[type="arrow"] {
++  transition-duration: var(--sol-motion-base);
++  transition-timing-function: var(--sol-ease), var(--sol-ease);
++}
++
++#sol-mainView {
++  min-width: 240px;
++}
++
++#sol-mainView .subviewbutton {
++  margin-inline: 0;
++  border-radius: var(--sol-radius-medium);
++  transition:
++    background-color var(--sol-motion-fast) var(--sol-ease),
++    transform var(--sol-motion-fast) var(--sol-ease);
++
++  &:not([disabled]):active {
++    transform: scale(0.98);
++  }
++}
++
++#sol-mainView toolbarseparator {
++  margin-block: var(--sol-space-1);
++}
++
++/* Hover and press feedback for the toolbar buttons. */
++#nav-bar .toolbarbutton-1 {
++  transition:
++    background-color var(--sol-motion-fast) var(--sol-ease),
++    transform var(--sol-motion-fast) var(--sol-ease);
++
++  &:not([disabled]):active {
++    transform: scale(0.96);
++  }
++}
+-- 
+2.43.0
+

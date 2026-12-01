@@ -1,0 +1,1505 @@
+From b4ee4a6254d3780d6489ab0b53a8ae67d8371529 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Tue, 1 Dec 2026 10:54:18 +0000
+Subject: [PATCH] Sol installer foundation: window, starry background, Welcome,
+ navigation
+
+A standalone Windows installer program in browser/installer/sol. It does not
+use or change the Firefox installer UI (browser/installer/windows/nsis) and
+has no Firefox or Mozilla branding.
+
+- Win32 window with Direct2D on a DXGI swap chain, per-monitor DPI, rounded
+  corners on Windows 11, dark or light by the Windows app mode.
+- Starry background: the Sol stars SVG plus a native twinkling star layer
+  (Direct2D ignores CSS animations in SVG). Animation is off when Windows
+  client area animations are off.
+- Welcome screen: Sol logo and name, "Less noise. More web.", right arrow
+  button (click, Enter, Right, Tab focus ring).
+- Navigator over the eight phases (Welcome, Import data, Select browser,
+  Select data types, Select engine, Select language, Install, First run) with
+  a 200 ms cross fade. Phases after Welcome are empty screens.
+- The 16 Sol installer SVG assets (dark and light, c2pa metadata removed)
+  embedded as RCDATA; replacing a file replaces the asset.
+
+Not wired into the build: moz.build is not referenced by a parent. No NSIS,
+workflow or firefox.exe changes. Nothing is installed yet.
+---
+ browser/installer/sol/README.md               |  31 ++
+ .../assets/dark/sol-installer-arrow-right.svg |   1 +
+ .../sol/assets/dark/sol-installer-back.svg    |   1 +
+ .../sol/assets/dark/sol-installer-check.svg   |   1 +
+ .../sol/assets/dark/sol-installer-close.svg   |   1 +
+ .../sol/assets/dark/sol-installer-engine.svg  |   1 +
+ .../sol/assets/dark/sol-installer-error.svg   |   1 +
+ .../sol/assets/dark/sol-installer-finish.svg  |   1 +
+ .../sol/assets/dark/sol-installer-import.svg  |   1 +
+ .../assets/dark/sol-installer-language.svg    |   1 +
+ .../sol/assets/dark/sol-installer-loading.svg |   1 +
+ .../sol/assets/dark/sol-installer-logo.svg    |   1 +
+ .../assets/dark/sol-installer-progress.svg    |   1 +
+ .../assets/dark/sol-installer-stars-bg.svg    |   1 +
+ .../sol/assets/dark/sol-installer-success.svg |   1 +
+ .../sol/assets/dark/sol-installer-warning.svg |   1 +
+ .../sol/assets/dark/sol-installer-welcome.svg |   1 +
+ .../light/sol-installer-arrow-right.svg       |   1 +
+ .../sol/assets/light/sol-installer-back.svg   |   1 +
+ .../sol/assets/light/sol-installer-check.svg  |   1 +
+ .../sol/assets/light/sol-installer-close.svg  |   1 +
+ .../sol/assets/light/sol-installer-engine.svg |   1 +
+ .../sol/assets/light/sol-installer-error.svg  |   1 +
+ .../sol/assets/light/sol-installer-finish.svg |   1 +
+ .../sol/assets/light/sol-installer-import.svg |   1 +
+ .../assets/light/sol-installer-language.svg   |   1 +
+ .../assets/light/sol-installer-loading.svg    |   1 +
+ .../sol/assets/light/sol-installer-logo.svg   |   1 +
+ .../assets/light/sol-installer-progress.svg   |   1 +
+ .../assets/light/sol-installer-stars-bg.svg   |   1 +
+ .../assets/light/sol-installer-success.svg    |   1 +
+ .../assets/light/sol-installer-warning.svg    |   1 +
+ .../assets/light/sol-installer-welcome.svg    |   1 +
+ browser/installer/sol/moz.build               |  32 ++
+ browser/installer/sol/sol-installer.rc        |  16 +
+ browser/installer/sol/src/graphics.cpp        | 179 +++++++
+ browser/installer/sol/src/graphics.h          |  74 +++
+ browser/installer/sol/src/main.cpp            | 495 ++++++++++++++++++
+ browser/installer/sol/src/phase.h             |  84 +++
+ browser/installer/sol/src/resource.h          |  22 +
+ browser/installer/sol/src/starfield.cpp       |  49 ++
+ browser/installer/sol/src/starfield.h         |  37 ++
+ browser/installer/sol/src/theme.cpp           |  20 +
+ browser/installer/sol/src/theme.h             |  51 ++
+ 44 files changed, 1122 insertions(+)
+ create mode 100644 browser/installer/sol/README.md
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-arrow-right.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-back.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-check.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-close.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-engine.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-error.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-finish.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-import.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-language.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-loading.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-logo.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-progress.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-stars-bg.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-success.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-warning.svg
+ create mode 100644 browser/installer/sol/assets/dark/sol-installer-welcome.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-arrow-right.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-back.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-check.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-close.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-engine.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-error.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-finish.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-import.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-language.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-loading.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-logo.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-progress.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-stars-bg.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-success.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-warning.svg
+ create mode 100644 browser/installer/sol/assets/light/sol-installer-welcome.svg
+ create mode 100644 browser/installer/sol/moz.build
+ create mode 100644 browser/installer/sol/sol-installer.rc
+ create mode 100644 browser/installer/sol/src/graphics.cpp
+ create mode 100644 browser/installer/sol/src/graphics.h
+ create mode 100644 browser/installer/sol/src/main.cpp
+ create mode 100644 browser/installer/sol/src/phase.h
+ create mode 100644 browser/installer/sol/src/resource.h
+ create mode 100644 browser/installer/sol/src/starfield.cpp
+ create mode 100644 browser/installer/sol/src/starfield.h
+ create mode 100644 browser/installer/sol/src/theme.cpp
+ create mode 100644 browser/installer/sol/src/theme.h
+
+diff --git a/browser/installer/sol/README.md b/browser/installer/sol/README.md
+new file mode 100644
+index 00000000..35402887
+--- /dev/null
++++ b/browser/installer/sol/README.md
+@@ -0,0 +1,31 @@
++# Sol installer (foundation)
++
++A standalone Windows installer program with its own UI. It does not use the
++Firefox installer UI (`browser/installer/windows/nsis` is not touched) and has
++no Firefox or Mozilla branding.
++
++Status (patch 0018): window, starry background, Welcome screen, navigation
++between the eight phases. Phases after Welcome are empty screens. Nothing is
++installed yet.
++
++Phases: Welcome, Import data, Select browser, Select data types, Select
++engine, Select language, Install, First run.
++
++## Technology
++
++Win32 and Direct2D (D3D11 swap chain). SVG assets are drawn with the Direct2D
++SVG API (Windows 10 1703 or newer). Direct2D ignores CSS animations in SVG, so
++the animated parts (twinkling stars, screen transitions) are done in code.
++`prefers-reduced-motion` equivalent: `SPI_GETCLIENTAREAANIMATION`.
++
++## Assets
++
++`assets/dark` and `assets/light` hold the same 16 file names. They are
++embedded as RCDATA through `sol-installer.rc`. To replace an asset, replace
++the file; no code change is needed. The files must have a `viewBox`, no
++external references, fonts or text, and no metadata.
++
++## Not wired into the build yet
++
++`moz.build` is not referenced by a parent `DIRS`, so nothing here is built
++until the build integration patch.
+diff --git a/browser/installer/sol/assets/dark/sol-installer-arrow-right.svg b/browser/installer/sol/assets/dark/sol-installer-arrow-right.svg
+new file mode 100644
+index 00000000..e7840a9a
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-arrow-right.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#F5F7FA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></g></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-back.svg b/browser/installer/sol/assets/dark/sol-installer-back.svg
+new file mode 100644
+index 00000000..30d09b74
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-back.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#F5F7FA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></g></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-check.svg b/browser/installer/sol/assets/dark/sol-installer-check.svg
+new file mode 100644
+index 00000000..3806e61d
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-check.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#7FCF8A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></g></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-close.svg b/browser/installer/sol/assets/dark/sol-installer-close.svg
+new file mode 100644
+index 00000000..1a4bb79b
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-close.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#F5F7FA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></g></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-engine.svg b/browser/installer/sol/assets/dark/sol-installer-engine.svg
+new file mode 100644
+index 00000000..c64cad70
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-engine.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><style>@media (prefers-reduced-motion:no-preference){.pu{transform-box:fill-box;transform-origin:center;animation:pu 2s ease-in-out infinite}@keyframes pu{0%,100%{transform:scale(1)}50%{transform:scale(1.5)}}}</style><path d="M104.8 60.7A36 36 0 1 1 79.3 35.2" fill="none" stroke="#FF8A3D" stroke-width="9" stroke-linecap="round"/><circle cx="70" cy="70" r="9" fill="#F5F7FA"/><path d="M96 96l36 36" stroke="#F5F7FA" stroke-width="9" stroke-linecap="round"/><circle class="pu" cx="95.5" cy="44.5" r="5.5" fill="#FFC94A"/></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-error.svg b/browser/installer/sol/assets/dark/sol-installer-error.svg
+new file mode 100644
+index 00000000..e99fc711
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-error.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><style>@media (prefers-reduced-motion:no-preference){.sh{animation:sh .5s ease-in-out both}@keyframes sh{0%,100%{transform:translateX(0)}20%{transform:translateX(-7px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(3px)}}}</style><g class="sh"><path d="M131.8 75.5A52 52 0 1 1 84.5 28.2" fill="none" stroke="#FF6B5A" stroke-width="10" stroke-linecap="round"/><path d="M62 62l36 36M98 62L62 98" fill="none" stroke="#FF6B5A" stroke-width="10" stroke-linecap="round"/><circle cx="123" cy="37" r="6.5" fill="#FF6B5A"/></g></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-finish.svg b/browser/installer/sol/assets/dark/sol-installer-finish.svg
+new file mode 100644
+index 00000000..4125b179
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-finish.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" width="480" height="320"><style>@media (prefers-reduced-motion:no-preference){.t0,.t1,.t2{animation:tw 3s ease-in-out infinite}.t1{animation-delay:1s}.t2{animation-delay:2s}@keyframes tw{0%,100%{opacity:.25}50%{opacity:1}}.dr{stroke-dasharray:402;animation:dr 1s cubic-bezier(.65,0,.35,1) both}@keyframes dr{from{stroke-dashoffset:402;opacity:0}1%{opacity:1}to{stroke-dashoffset:0;opacity:1}}.pp{transform-box:fill-box;transform-origin:center;animation:pop .5s cubic-bezier(.34,1.56,.64,1) both}@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}}</style><circle class="t0" cx="456.2" cy="19.8" r="1.3" fill="#FF8A3D" opacity="0.9"/><circle class="t1" cx="439.7" cy="83.2" r="0.9" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="463.6" cy="84.3" r="2" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="212.7" cy="10.2" r="1.2" fill="#FF8A3D" opacity="0.9"/><circle class="t1" cx="19" cy="22.5" r="1.3" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="296.5" cy="97.9" r="1.2" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="401.6" cy="171.7" r="1.9" fill="#FFC94A" opacity="0.9"/><circle class="t1" cx="274.3" cy="130.8" r="1.4" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="78.3" cy="103.7" r="1.6" fill="#FF8A3D" opacity="0.9"/><circle class="t0" cx="140.6" cy="68" r="1.8" fill="#FFC94A" opacity="0.9"/><circle class="t1" cx="310.8" cy="86.8" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="106.4" cy="139.7" r="1.3" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="91.5" cy="32.2" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="299.1" cy="49.3" r="1.4" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="208" cy="108.6" r="0.9" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="447.8" cy="163.6" r="1.3" fill="#FF8A3D" opacity="0.9"/><circle class="t1" cx="444.3" cy="156.2" r="1.4" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="387.2" cy="131.1" r="1.4" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="317.4" cy="23.7" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="295.2" cy="10.7" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="33.6" cy="103" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="346.4" cy="77.6" r="0.9" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="221.2" cy="18.3" r="0.9" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="82.1" cy="26" r="1.1" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="108.2" cy="55.4" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="364.7" cy="57.1" r="1.9" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="397.1" cy="44.6" r="1.1" fill="#FF8A3D" opacity="0.9"/><circle class="t0" cx="177.8" cy="76.1" r="0.9" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="197.5" cy="25.5" r="1.8" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="35.7" cy="144.5" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="373.6" cy="133.1" r="1.3" fill="#FF8A3D" opacity="0.9"/><circle class="t1" cx="16.4" cy="184.6" r="1.6" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="135.2" cy="128" r="0.8" fill="#FF8A3D" opacity="0.9"/><circle class="t0" cx="326.8" cy="97.2" r="2" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="44.6" cy="140.9" r="1.9" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="144.4" cy="162.7" r="0.9" fill="#FF8A3D" opacity="0.9"/><circle class="t0" cx="21.2" cy="101.6" r="0.9" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="168.9" cy="28.4" r="1.8" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="39.2" cy="105" r="1.7" fill="#FF8A3D" opacity="0.9"/><circle class="t0" cx="133.8" cy="105.4" r="1.4" fill="#F5F7FA" opacity="0.9"/><path class="t1" d="M465.6 166L467.6 171.9L473.5 173.9L467.6 175.9L465.6 181.7L463.6 175.9L457.8 173.9L463.6 171.9Z" fill="#F5F7FA" opacity="0.85"/><path class="t2" d="M70.6 8.1L72.2 12.9L76.9 14.5L72.2 16.1L70.6 20.8L69 16.1L64.2 14.5L69 12.9Z" fill="#FFC94A" opacity="0.85"/><path class="t0" d="M275.6 52.8L276.9 56.6L280.6 57.8L276.9 59.1L275.6 62.8L274.4 59.1L270.6 57.8L274.4 56.6Z" fill="#F5F7FA" opacity="0.85"/><path class="t1" d="M369.3 149.3L370.4 152.3L373.4 153.3L370.4 154.4L369.3 157.4L368.3 154.4L365.3 153.3L368.3 152.3Z" fill="#FFC94A" opacity="0.85"/><path class="dr" d="M240 64a64 64 0 1 1 0 128a64 64 0 1 1 0-128" fill="none" stroke="#FF8A3D" stroke-width="18" stroke-linecap="round"/><circle class="pp" style="animation-delay:.9s" cx="240" cy="128" r="24" fill="#F5F7FA"/><path class="pp" style="animation-delay:1.20s" d="M120 82L122.5 89.5L130 92L122.5 94.5L120 102L117.5 94.5L110 92L117.5 89.5Z" fill="#FFC94A"/><path class="pp" style="animation-delay:1.32s" d="M366 72L369 81L378 84L369 87L366 96L363 87L354 84L363 81Z" fill="#F5F7FA"/><path class="pp" style="animation-delay:1.44s" d="M96 163L97.8 168.2L103 170L97.8 171.8L96 177L94.2 171.8L89 170L94.2 168.2Z" fill="#FF8A3D"/><path class="pp" style="animation-delay:1.56s" d="M396 152L398 158L404 160L398 162L396 168L394 162L388 160L394 158Z" fill="#FFC94A"/><path class="pp" style="animation-delay:1.68s" d="M310 34L311.5 38.5L316 40L311.5 41.5L310 46L308.5 41.5L304 40L308.5 38.5Z" fill="#F5F7FA"/><path class="pp" style="animation-delay:1.80s" d="M176 31L177.8 36.2L183 38L177.8 39.8L176 45L174.2 39.8L169 38L174.2 36.2Z" fill="#FFC94A"/><path d="M-16 232.6L0 239.5L16 244.4L32 246.6L48 246.4L64 244.8L80 243.2L96 242.6L112 243.3L128 244.9L144 246.3L160 246L176 243.3L192 238L208 230.8L224 223.5L240 217.6L256 214.5L272 214.8L288 218L304 222.8L320 227.8L336 231.6L352 233.5L368 234.1L384 234.1L400 234.9L416 237.2L432 241.3L448 246.4L464 251.1L480 253.9L496 253.7L496 324L-16 324Z" fill="#2E2620"/><path d="M-16 232.6L0 239.5L16 244.4L32 246.6L48 246.4L64 244.8L80 243.2L96 242.6L112 243.3L128 244.9L144 246.3L160 246L176 243.3L192 238L208 230.8L224 223.5L240 217.6L256 214.5L272 214.8L288 218L304 222.8L320 227.8L336 231.6L352 233.5L368 234.1L384 234.1L400 234.9L416 237.2L432 241.3L448 246.4L464 251.1L480 253.9L496 253.7" fill="none" stroke="#FF8A3D" stroke-width="2" stroke-linecap="round"/><path d="M-16 274.6L0 274.7L16 272.1L32 267.6L48 262.6L64 258.4L80 255.6L96 254.5L112 254.4L128 254.5L144 253.6L160 250.9L176 246.2L192 239.8L208 233L224 227L240 223.2L256 222.4L272 224.9L288 230L304 236.7L320 243.5L336 249.2L352 252.9L368 254.7L384 254.9L400 254.8L416 255.2L432 257.1L448 260.6L464 265.2L480 270L496 273.6L496 324L-16 324Z" fill="#261F19"/><path d="M-16 274.6L0 274.7L16 272.1L32 267.6L48 262.6L64 258.4L80 255.6L96 254.5L112 254.4L128 254.5L144 253.6L160 250.9L176 246.2L192 239.8L208 233L224 227L240 223.2L256 222.4L272 224.9L288 230L304 236.7L320 243.5L336 249.2L352 252.9L368 254.7L384 254.9L400 254.8L416 255.2L432 257.1L448 260.6L464 265.2L480 270L496 273.6" fill="none" stroke="#FFC94A" stroke-width="1.5" stroke-linecap="round"/><path d="M-16 280.9L0 281.4L16 280.7L32 278.4L48 274.1L64 268.2L80 261.2L96 254L112 247.7L128 243.1L144 240.7L160 240.7L176 242.8L192 246.2L208 250.1L224 253.8L240 256.5L256 258.1L272 258.8L288 259L304 259.6L320 261.1L336 264.1L352 268.6L368 274.3L384 280.6L400 286.5L416 291.1L432 293.7L448 293.7L464 291.4L480 287.1L496 281.7L496 324L-16 324Z" fill="#1F1914"/><path d="M-16 295.8L0 300.1L16 301.6L32 300.5L48 297.9L64 294.9L80 292.5L96 291.2L112 290.9L128 290.8L144 290L160 287.5L176 283L192 276.8L208 270L224 263.9L240 259.9L256 258.9L272 261.1L288 266L304 272.2L320 278.5L336 283.6L352 287L368 288.5L384 289L400 289.5L416 290.7L432 293.1L448 296.5L464 299.9L480 302.3L496 302.5L496 324L-16 324Z" fill="#19140F"/><path d="M-16 306.1L0 300L16 293.5L32 287.7L48 283.5L64 281.3L80 281.2L96 282.7L112 284.9L128 286.9L144 288.2L160 288.4L176 287.9L192 287.4L208 287.5L224 289.1L240 292.5L256 297.5L272 303.5L288 309.6L304 314.5L320 317.6L336 318.3L352 316.8L368 313.8L384 310.1L400 306.7L416 304.3L432 302.9L448 302.5L464 302.4L480 301.6L496 299.7L496 324L-16 324Z" fill="#130F0C"/></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-import.svg b/browser/installer/sol/assets/dark/sol-installer-import.svg
+new file mode 100644
+index 00000000..cedbceab
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-import.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><style>@media (prefers-reduced-motion:no-preference){.ar{animation:ar 1.6s ease-in-out infinite}@keyframes ar{0%,100%{transform:translateY(0)}50%{transform:translateY(8px)}}}</style><path d="M36 90v26a8 8 0 0 0 8 8h72a8 8 0 0 0 8-8V90" fill="none" stroke="#F5F7FA" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><g class="ar"><path d="M80 40v50M62 72l18 18l18-18" fill="none" stroke="#FF8A3D" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="80" cy="26" r="6.5" fill="#FFC94A"/></g></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-language.svg b/browser/installer/sol/assets/dark/sol-installer-language.svg
+new file mode 100644
+index 00000000..1a474975
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-language.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><circle cx="80" cy="80" r="48" fill="none" stroke="#F5F7FA" stroke-width="8"/><path d="M80 32c-16 14-16 82 0 96c16-14 16-82 0-96z" fill="none" stroke="#FF8A3D" stroke-width="8" stroke-linejoin="round"/><path d="M32 80h96M38.4 56h83.2M38.4 104h83.2" fill="none" stroke="#F5F7FA" stroke-width="8" stroke-linecap="round"/><circle cx="124" cy="36" r="6.5" fill="#FFC94A"/></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-loading.svg b/browser/installer/sol/assets/dark/sol-installer-loading.svg
+new file mode 100644
+index 00000000..a881fae3
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-loading.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><style>@media (prefers-reduced-motion:no-preference){.r{transform-origin:12px 12px;animation:s 1.1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}}</style><g class="r"><path d="M19.9 10.6A8 8 0 1 1 13.4 4.1" fill="none" stroke="#FF8A3D" stroke-width="2.5" stroke-linecap="round"/><circle cx="17.7" cy="6.3" r="1.7" fill="#FFC94A"/></g></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-logo.svg b/browser/installer/sol/assets/dark/sol-installer-logo.svg
+new file mode 100644
+index 00000000..af3cd98c
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-logo.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="104 104 910 312" width="455" height="156"><path d="M378.9 228.2A123 123 0 1 1 291.8 141.1" fill="none" stroke="#FF8A3D" stroke-width="45.9" stroke-linecap="round"/><circle cx="260" cy="260" r="56.6" fill="#F5F7FA"/><circle cx="347" cy="173" r="19.7" fill="#FFC94A"/><path d="M545 170V350" stroke="#6B5F54" stroke-width="6" stroke-linecap="round"/><g fill="none" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"><path d="M712.6 195.5A41 41 0 1 0 679 260A41 41 0 1 1 645.4 324.5" stroke="#F5F7FA"/><path d="M909.8 280A57 57 0 1 1 858 228.2" stroke="#FF8A3D"/><path d="M986 178V342" stroke="#F5F7FA"/></g></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-progress.svg b/browser/installer/sol/assets/dark/sol-installer-progress.svg
+new file mode 100644
+index 00000000..063f5fd5
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-progress.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 16" width="480" height="16"><style>@media (prefers-reduced-motion:no-preference){.m{animation:m 1.4s cubic-bezier(.65,0,.35,1) infinite alternate}@keyframes m{from{transform:translateX(-80px)}to{transform:translateX(240px)}}}</style><rect width="480" height="16" rx="8" fill="#2A231D"/><g class="m"><rect x="80" width="160" height="16" rx="8" fill="#FF8A3D"/><circle cx="228" cy="8" r="4" fill="#FFC94A"/></g></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-stars-bg.svg b/browser/installer/sol/assets/dark/sol-installer-stars-bg.svg
+new file mode 100644
+index 00000000..0db61d61
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-stars-bg.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" width="960" height="640"><style>@media (prefers-reduced-motion:no-preference){.t0,.t1,.t2{animation:tw 3s ease-in-out infinite}.t1{animation-delay:1s}.t2{animation-delay:2s}@keyframes tw{0%,100%{opacity:.25}50%{opacity:1}}}</style><rect width="960" height="640" fill="#171310"/><circle class="t0" cx="21.5" cy="51.6" r="0.9" fill="#FFC94A" opacity="0.9"/><circle class="t1" cx="50.7" cy="361.6" r="1" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="722.1" cy="64.5" r="1.6" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="138.4" cy="208.2" r="1.4" fill="#FFC94A" opacity="0.9"/><circle class="t1" cx="202.6" cy="229.4" r="0.7" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="893.4" cy="159.1" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="378.4" cy="230.8" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="213.9" cy="226.4" r="0.8" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="58.5" cy="76.6" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="796.2" cy="375.9" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="509.4" cy="172.3" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="416.4" cy="146" r="1.5" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="216" cy="25.3" r="1.1" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="547.6" cy="188.3" r="1.9" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="927.8" cy="377.6" r="1.9" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="536.3" cy="356.3" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="191.2" cy="350.8" r="1.2" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="909.6" cy="257.7" r="1.9" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="620.4" cy="376.9" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="200.4" cy="133.6" r="1.7" fill="#FFC94A" opacity="0.9"/><circle class="t2" cx="538" cy="53.7" r="1.8" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="608.9" cy="365.5" r="1.1" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="680.7" cy="326" r="0.8" fill="#FFC94A" opacity="0.9"/><circle class="t2" cx="584.9" cy="199.5" r="2" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="470.8" cy="228.6" r="1.3" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="759.5" cy="234.3" r="2" fill="#FFC94A" opacity="0.9"/><circle class="t2" cx="731.5" cy="104.3" r="1.2" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="20.5" cy="148.8" r="1.3" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="943.5" cy="58.9" r="1.8" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="57" cy="237.2" r="1.7" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="899.9" cy="330.6" r="1.4" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="535" cy="200" r="1.2" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="502.6" cy="275.3" r="1.1" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="780.1" cy="130.6" r="0.9" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="746.1" cy="285.6" r="1.6" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="555" cy="71.5" r="1.7" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="205.2" cy="100.8" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="846.9" cy="123.6" r="1" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="742.1" cy="282" r="0.7" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="587.8" cy="341.3" r="1.4" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="418.8" cy="269.8" r="1.2" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="778.6" cy="152.1" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="312.7" cy="119.9" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="213" cy="368.6" r="1.6" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="845" cy="177.2" r="1.6" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="402.7" cy="35.2" r="1.1" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="455.4" cy="12.1" r="1.1" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="266.1" cy="115.2" r="1.5" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="389.2" cy="297.5" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="143.9" cy="244.1" r="1.8" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="640.1" cy="271.9" r="1.2" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="519.9" cy="358.2" r="1.4" fill="#FFC94A" opacity="0.9"/><circle class="t1" cx="816.9" cy="124.2" r="1.2" fill="#FFC94A" opacity="0.9"/><circle class="t2" cx="210.7" cy="338" r="0.8" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="546.3" cy="364.9" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="907.4" cy="263.1" r="1.1" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="111.5" cy="213.3" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="472.2" cy="379.3" r="1.7" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="300.5" cy="305.6" r="1" fill="#FFC94A" opacity="0.9"/><circle class="t2" cx="819.7" cy="212" r="0.7" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="764.7" cy="172.8" r="1.7" fill="#FFC94A" opacity="0.9"/><circle class="t1" cx="637.1" cy="11.3" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="943.5" cy="182.1" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="545.1" cy="346.6" r="1.5" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="200.1" cy="91" r="1.6" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="798.5" cy="24.4" r="1.3" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="387.4" cy="312.1" r="1.9" fill="#FF8A3D" opacity="0.9"/><circle class="t1" cx="412.4" cy="215.8" r="1.3" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="139" cy="226.6" r="0.9" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="368.2" cy="94.6" r="1.1" fill="#F5F7FA" opacity="0.9"/><path class="t1" d="M873.9 289.3L875.8 294.8L881.3 296.7L875.8 298.5L873.9 304L872.1 298.5L866.6 296.7L872.1 294.8Z" fill="#F5F7FA" opacity="0.85"/><path class="t2" d="M571.9 308L573.4 312.3L577.6 313.7L573.4 315.1L571.9 319.4L570.5 315.1L566.3 313.7L570.5 312.3Z" fill="#FFC94A" opacity="0.85"/><path class="t0" d="M75 243.5L76.9 249.1L82.6 251L76.9 252.9L75 258.6L73.1 252.9L67.4 251L73.1 249.1Z" fill="#F5F7FA" opacity="0.85"/><path class="t1" d="M774.2 362.7L775.3 366L778.7 367.1L775.3 368.3L774.2 371.6L773.1 368.3L769.7 367.1L773.1 366Z" fill="#FFC94A" opacity="0.85"/><path class="t2" d="M810.4 266.8L811.7 270.8L815.6 272.1L811.7 273.4L810.4 277.3L809.1 273.4L805.1 272.1L809.1 270.8Z" fill="#F5F7FA" opacity="0.85"/><path class="t0" d="M634.7 171.9L635.9 175.5L639.5 176.7L635.9 177.9L634.7 181.5L633.5 177.9L629.9 176.7L633.5 175.5Z" fill="#FFC94A" opacity="0.85"/><path class="t1" d="M488.9 125.9L490.8 131.6L496.5 133.5L490.8 135.4L488.9 141.1L487 135.4L481.3 133.5L487 131.6Z" fill="#F5F7FA" opacity="0.85"/><path class="t2" d="M828.1 181.8L829.2 185.3L832.6 186.4L829.2 187.5L828.1 191L826.9 187.5L823.5 186.4L826.9 185.3Z" fill="#FFC94A" opacity="0.85"/><path class="t0" d="M419.9 62.6L421.2 66.4L424.9 67.6L421.2 68.9L419.9 72.7L418.7 68.9L414.9 67.6L418.7 66.4Z" fill="#F5F7FA" opacity="0.85"/><path class="t1" d="M312.2 320L313.5 323.9L317.5 325.2L313.5 326.5L312.2 330.4L310.9 326.5L307 325.2L310.9 323.9Z" fill="#FFC94A" opacity="0.85"/><path class="t2" d="M65.6 123.4L67.2 128.5L72.3 130.1L67.2 131.8L65.6 136.9L63.9 131.8L58.8 130.1L63.9 128.5Z" fill="#F5F7FA" opacity="0.85"/><path class="t0" d="M803.3 305.6L805 310.7L810.1 312.4L805 314.1L803.3 319.2L801.6 314.1L796.5 312.4L801.6 310.7Z" fill="#FFC94A" opacity="0.85"/><path class="t1" d="M224.5 192.3L226.1 197.1L230.9 198.7L226.1 200.2L224.5 205L222.9 200.2L218.2 198.7L222.9 197.1Z" fill="#F5F7FA" opacity="0.85"/><path class="t2" d="M177.2 56.7L178.5 60.6L182.5 61.9L178.5 63.2L177.2 67.1L175.9 63.2L172 61.9L175.9 60.6Z" fill="#FFC94A" opacity="0.85"/><path class="t0" d="M375.7 168L377 172L380.9 173.3L377 174.6L375.7 178.6L374.3 174.6L370.4 173.3L374.3 172Z" fill="#F5F7FA" opacity="0.85"/><path class="t1" d="M579.6 252.8L581.3 258.1L586.6 259.8L581.3 261.6L579.6 266.8L577.8 261.6L572.6 259.8L577.8 258.1Z" fill="#FFC94A" opacity="0.85"/><path d="M-16 438.4L0 444L16 448.5L32 451.5L48 453.1L64 453.3L80 452.5L96 451.1L112 449.6L128 448.5L144 448L160 448.3L176 449.2L192 450.6L208 451.9L224 452.8L240 452.8L256 451.4L272 448.6L288 444.4L304 439L320 432.9L336 426.6L352 420.8L368 416.1L384 412.9L400 411.6L416 412L432 414.1L448 417.5L464 421.6L480 425.9L496 429.8L512 433L528 435.2L544 436.5L560 437L576 437.1L592 437.1L608 437.6L624 438.9L640 441.1L656 444.3L672 448.3L688 452.6L704 456.7L720 460.2L736 462.4L752 462.9L768 461.7L784 458.6L800 453.9L816 448.2L832 441.9L848 435.8L864 430.4L880 426.1L896 423.3L912 421.9L928 421.8L944 422.6L960 423.9L976 425.2L976 644L-16 644Z" fill="#2E2620"/><path d="M-16 438.4L0 444L16 448.5L32 451.5L48 453.1L64 453.3L80 452.5L96 451.1L112 449.6L128 448.5L144 448L160 448.3L176 449.2L192 450.6L208 451.9L224 452.8L240 452.8L256 451.4L272 448.6L288 444.4L304 439L320 432.9L336 426.6L352 420.8L368 416.1L384 412.9L400 411.6L416 412L432 414.1L448 417.5L464 421.6L480 425.9L496 429.8L512 433L528 435.2L544 436.5L560 437L576 437.1L592 437.1L608 437.6L624 438.9L640 441.1L656 444.3L672 448.3L688 452.6L704 456.7L720 460.2L736 462.4L752 462.9L768 461.7L784 458.6L800 453.9L816 448.2L832 441.9L848 435.8L864 430.4L880 426.1L896 423.3L912 421.9L928 421.8L944 422.6L960 423.9L976 425.2" fill="none" stroke="#FF8A3D" stroke-width="2" stroke-linecap="round"/><path d="M-16 506.2L0 505.9L16 504L32 500.9L48 497.1L64 492.9L80 488.9L96 485.4L112 482.7L128 480.9L144 480L160 479.7L176 479.9L192 479.9L208 479.6L224 478.5L240 476.4L256 473.1L272 468.8L288 463.6L304 458L320 452.3L336 447L352 442.7L368 439.8L384 438.5L400 439.1L416 441.3L432 445.1L448 450.1L464 455.7L480 461.5L496 467L512 471.8L528 475.5L544 478.2L560 479.8L576 480.4L592 480.4L608 480.3L624 480.3L640 480.8L656 482.1L672 484.4L688 487.4L704 491.2L720 495.3L736 499.3L752 502.7L768 505.1L784 506.1L800 505.5L816 503.1L832 499.1L848 493.8L864 487.4L880 480.6L896 473.8L912 467.6L928 462.4L944 458.4L960 455.9L976 454.6L976 644L-16 644Z" fill="#261F19"/><path d="M-16 506.2L0 505.9L16 504L32 500.9L48 497.1L64 492.9L80 488.9L96 485.4L112 482.7L128 480.9L144 480L160 479.7L176 479.9L192 479.9L208 479.6L224 478.5L240 476.4L256 473.1L272 468.8L288 463.6L304 458L320 452.3L336 447L352 442.7L368 439.8L384 438.5L400 439.1L416 441.3L432 445.1L448 450.1L464 455.7L480 461.5L496 467L512 471.8L528 475.5L544 478.2L560 479.8L576 480.4L592 480.4L608 480.3L624 480.3L640 480.8L656 482.1L672 484.4L688 487.4L704 491.2L720 495.3L736 499.3L752 502.7L768 505.1L784 506.1L800 505.5L816 503.1L832 499.1L848 493.8L864 487.4L880 480.6L896 473.8L912 467.6L928 462.4L944 458.4L960 455.9L976 454.6" fill="none" stroke="#FFC94A" stroke-width="1.5" stroke-linecap="round"/><path d="M-16 532L0 532.3L16 531.9L32 530.8L48 528.6L64 525.4L80 521.2L96 516.1L112 510.4L128 504.4L144 498.4L160 492.8L176 487.9L192 484L208 481.2L224 479.8L240 479.7L256 480.8L272 482.8L288 485.6L304 488.8L320 492.1L336 495.2L352 497.9L368 500.1L384 501.6L400 502.6L416 503.1L432 503.3L448 503.6L464 504L480 505L496 506.6L512 509L528 512.4L544 516.5L560 521.2L576 526.4L592 531.7L608 536.7L624 541.2L640 544.8L656 547.2L672 548.4L688 548.2L704 546.6L720 543.9L736 540.2L752 535.9L768 531.3L784 526.6L800 522.3L816 518.5L832 515.5L848 513.1L864 511.6L880 510.6L896 510L912 509.6L928 509.1L944 508.2L960 506.9L976 504.8L976 644L-16 644Z" fill="#1F1914"/><path d="M-16 570.9L0 574.1L16 575.8L32 575.9L48 574.8L64 572.8L80 570.3L96 567.8L112 565.6L128 563.9L144 562.9L160 562.4L176 562.3L192 562.3L208 561.9L224 560.9L240 558.9L256 555.8L272 551.7L288 546.7L304 541.1L320 535.4L336 530L352 525.6L368 522.6L384 521.1L400 521.5L416 523.5L432 527.1L448 531.7L464 537L480 542.4L496 547.5L512 551.8L528 555.2L544 557.5L560 558.9L576 559.6L592 559.9L608 560.2L624 560.8L640 562L656 563.8L672 566.3L688 569.2L704 572.2L720 574.9L736 576.8L752 577.5L768 576.8L784 574.5L800 570.6L816 565.4L832 559.1L848 552.4L864 545.8L880 539.7L896 534.7L912 531L928 528.9L944 528.2L960 528.9L976 530.4L976 644L-16 644Z" fill="#19140F"/><path d="M-16 595.8L0 590.6L16 585.1L32 579.9L48 575.1L64 571.2L80 568.3L96 566.7L112 566.1L128 566.6L144 567.9L160 569.6L176 571.5L192 573.3L208 574.6L224 575.5L240 575.7L256 575.5L272 575L288 574.5L304 574.2L320 574.5L336 575.6L352 577.6L368 580.6L384 584.6L400 589.2L416 594.3L432 599.5L448 604.3L464 608.4L480 611.5L496 613.5L512 614.1L528 613.5L544 611.9L560 609.4L576 606.4L592 603.3L608 600.4L624 597.9L640 596L656 594.8L672 594.1L688 593.8L704 593.7L720 593.5L736 592.8L752 591.5L768 589.5L784 586.6L800 582.9L816 578.7L832 574.3L848 569.9L864 566L880 562.9L896 560.9L912 560.1L928 560.7L944 562.6L960 565.5L976 569.2L976 644L-16 644Z" fill="#130F0C"/></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-success.svg b/browser/installer/sol/assets/dark/sol-installer-success.svg
+new file mode 100644
+index 00000000..fdc7a9b7
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-success.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><style>@media (prefers-reduced-motion:no-preference){.dr{stroke-dasharray:327;animation:dr .9s cubic-bezier(.65,0,.35,1) both}@keyframes dr{from{stroke-dashoffset:327;opacity:0}1%{opacity:1}to{stroke-dashoffset:0;opacity:1}}.dc{stroke-dasharray:70;animation:dr2 .5s cubic-bezier(.65,0,.35,1) .8s both}@keyframes dr2{from{stroke-dashoffset:70;opacity:0}1%{opacity:1}to{stroke-dashoffset:0;opacity:1}}.pp{transform-box:fill-box;transform-origin:center;animation:pop .5s cubic-bezier(.34,1.56,.64,1) both;animation-delay:1.2s}@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}}</style><path class="dr" d="M80 28a52 52 0 1 1 0 104a52 52 0 1 1 0-104" fill="none" stroke="#FF8A3D" stroke-width="10" stroke-linecap="round"/><path class="dc" d="M58 82l16 16l30-34" fill="none" stroke="#F5F7FA" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><circle class="pp" cx="128" cy="32" r="7" fill="#FFC94A"/></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-warning.svg b/browser/installer/sol/assets/dark/sol-installer-warning.svg
+new file mode 100644
+index 00000000..d1ceaadf
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-warning.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#FFC94A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l9.5 16.5h-19zM12 10v4.5"/></g><circle cx="12" cy="17.2" r="1.2" fill="#FFC94A"/></svg>
+diff --git a/browser/installer/sol/assets/dark/sol-installer-welcome.svg b/browser/installer/sol/assets/dark/sol-installer-welcome.svg
+new file mode 100644
+index 00000000..e6bfcea8
+--- /dev/null
++++ b/browser/installer/sol/assets/dark/sol-installer-welcome.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" width="480" height="320"><style>@media (prefers-reduced-motion:no-preference){.t0,.t1,.t2{animation:tw 3s ease-in-out infinite}.t1{animation-delay:1s}.t2{animation-delay:2s}@keyframes tw{0%,100%{opacity:.25}50%{opacity:1}}.dr{stroke-dasharray:367;animation:dr 1s cubic-bezier(.65,0,.35,1) both}@keyframes dr{from{stroke-dashoffset:367;opacity:0}1%{opacity:1}to{stroke-dashoffset:0;opacity:1}}.pp{transform-box:fill-box;transform-origin:center;animation:pop .5s cubic-bezier(.34,1.56,.64,1) both}@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}}</style><circle class="t0" cx="124.1" cy="100.4" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="463.1" cy="159.9" r="1.9" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="193.6" cy="184.2" r="1.4" fill="#FF8A3D" opacity="0.9"/><circle class="t0" cx="168.8" cy="128.9" r="2" fill="#FFC94A" opacity="0.9"/><circle class="t1" cx="196.6" cy="187.1" r="0.7" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="130.7" cy="96" r="1.2" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="149.5" cy="90.8" r="1.7" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="27.3" cy="182.1" r="1.3" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="423.8" cy="187.5" r="0.8" fill="#FF8A3D" opacity="0.9"/><circle class="t0" cx="262.3" cy="180.2" r="1.6" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="435.3" cy="174.1" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="422.7" cy="109" r="1.5" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="461.4" cy="99.1" r="1.7" fill="#FF8A3D" opacity="0.9"/><circle class="t1" cx="308.5" cy="186.8" r="1.7" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="464.6" cy="177.7" r="0.8" fill="#FF8A3D" opacity="0.9"/><circle class="t0" cx="379.6" cy="65.3" r="1.8" fill="#FF8A3D" opacity="0.9"/><circle class="t1" cx="393.3" cy="14.9" r="1.4" fill="#FFC94A" opacity="0.9"/><circle class="t2" cx="411.5" cy="165.4" r="1.4" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="401.8" cy="50.5" r="1.5" fill="#FFC94A" opacity="0.9"/><circle class="t1" cx="110.3" cy="186.1" r="1.1" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="153.1" cy="130" r="2" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="263.3" cy="169.6" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="366.3" cy="109" r="1.9" fill="#FFC94A" opacity="0.9"/><circle class="t2" cx="94.7" cy="63.7" r="1.6" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="84.9" cy="85.8" r="1.4" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="240.3" cy="182.7" r="1.5" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="282.1" cy="88.8" r="1.3" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="21.6" cy="149.6" r="0.9" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="324.2" cy="185.3" r="1.2" fill="#FFC94A" opacity="0.9"/><circle class="t2" cx="401.4" cy="79.5" r="1.2" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="459.4" cy="185.4" r="1.4" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="198.7" cy="143.7" r="1.3" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="70.3" cy="179.3" r="1.8" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="111.4" cy="84.3" r="1.2" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="267.6" cy="158.3" r="1.1" fill="#FF8A3D" opacity="0.9"/><circle class="t2" cx="434.6" cy="146" r="1.1" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="218.3" cy="117.9" r="1.8" fill="#FF8A3D" opacity="0.9"/><circle class="t1" cx="263.6" cy="72.7" r="0.8" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="233.4" cy="100.7" r="1" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="362.2" cy="43.5" r="1.8" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="438.2" cy="140.4" r="1.5" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="291.9" cy="148.4" r="2" fill="#F5F7FA" opacity="0.9"/><circle class="t0" cx="361.8" cy="95.9" r="0.9" fill="#F5F7FA" opacity="0.9"/><circle class="t1" cx="250.6" cy="83.7" r="1.3" fill="#F5F7FA" opacity="0.9"/><circle class="t2" cx="38.5" cy="92.5" r="0.8" fill="#FFC94A" opacity="0.9"/><circle class="t0" cx="458.7" cy="31.2" r="0.8" fill="#FF8A3D" opacity="0.9"/><path class="t1" d="M101.8 31.9L102.9 35.1L106.1 36.2L102.9 37.3L101.8 40.5L100.7 37.3L97.5 36.2L100.7 35.1Z" fill="#F5F7FA" opacity="0.85"/><path class="t2" d="M396.3 39L398.1 44.3L403.3 46L398.1 47.8L396.3 53.1L394.5 47.8L389.3 46L394.5 44.3Z" fill="#FFC94A" opacity="0.85"/><path class="t0" d="M213.2 43.2L215 48.6L220.4 50.4L215 52.2L213.2 57.6L211.4 52.2L206 50.4L211.4 48.6Z" fill="#F5F7FA" opacity="0.85"/><path class="t1" d="M393.5 44.8L395.1 49.8L400.1 51.5L395.1 53.2L393.5 58.2L391.8 53.2L386.8 51.5L391.8 49.8Z" fill="#FFC94A" opacity="0.85"/><path class="t2" d="M231.8 103.3L232.9 106.8L236.4 108L232.9 109.2L231.8 112.7L230.6 109.2L227.1 108L230.6 106.8Z" fill="#F5F7FA" opacity="0.85"/><path class="dr" d="M301.8 111.4A64 64 0 1 1 256.6 66.2" fill="none" stroke="#FF8A3D" stroke-width="18" stroke-linecap="round"/><circle class="pp" style="animation-delay:.9s" cx="240" cy="128" r="24" fill="#F5F7FA"/><circle class="pp" style="animation-delay:1.2s" cx="285.3" cy="82.7" r="8" fill="#FFC94A"/><path d="M-16 232.6L0 239.5L16 244.4L32 246.6L48 246.4L64 244.8L80 243.2L96 242.6L112 243.3L128 244.9L144 246.3L160 246L176 243.3L192 238L208 230.8L224 223.5L240 217.6L256 214.5L272 214.8L288 218L304 222.8L320 227.8L336 231.6L352 233.5L368 234.1L384 234.1L400 234.9L416 237.2L432 241.3L448 246.4L464 251.1L480 253.9L496 253.7L496 324L-16 324Z" fill="#2E2620"/><path d="M-16 232.6L0 239.5L16 244.4L32 246.6L48 246.4L64 244.8L80 243.2L96 242.6L112 243.3L128 244.9L144 246.3L160 246L176 243.3L192 238L208 230.8L224 223.5L240 217.6L256 214.5L272 214.8L288 218L304 222.8L320 227.8L336 231.6L352 233.5L368 234.1L384 234.1L400 234.9L416 237.2L432 241.3L448 246.4L464 251.1L480 253.9L496 253.7" fill="none" stroke="#FF8A3D" stroke-width="2" stroke-linecap="round"/><path d="M-16 274.6L0 274.7L16 272.1L32 267.6L48 262.6L64 258.4L80 255.6L96 254.5L112 254.4L128 254.5L144 253.6L160 250.9L176 246.2L192 239.8L208 233L224 227L240 223.2L256 222.4L272 224.9L288 230L304 236.7L320 243.5L336 249.2L352 252.9L368 254.7L384 254.9L400 254.8L416 255.2L432 257.1L448 260.6L464 265.2L480 270L496 273.6L496 324L-16 324Z" fill="#261F19"/><path d="M-16 274.6L0 274.7L16 272.1L32 267.6L48 262.6L64 258.4L80 255.6L96 254.5L112 254.4L128 254.5L144 253.6L160 250.9L176 246.2L192 239.8L208 233L224 227L240 223.2L256 222.4L272 224.9L288 230L304 236.7L320 243.5L336 249.2L352 252.9L368 254.7L384 254.9L400 254.8L416 255.2L432 257.1L448 260.6L464 265.2L480 270L496 273.6" fill="none" stroke="#FFC94A" stroke-width="1.5" stroke-linecap="round"/><path d="M-16 280.9L0 281.4L16 280.7L32 278.4L48 274.1L64 268.2L80 261.2L96 254L112 247.7L128 243.1L144 240.7L160 240.7L176 242.8L192 246.2L208 250.1L224 253.8L240 256.5L256 258.1L272 258.8L288 259L304 259.6L320 261.1L336 264.1L352 268.6L368 274.3L384 280.6L400 286.5L416 291.1L432 293.7L448 293.7L464 291.4L480 287.1L496 281.7L496 324L-16 324Z" fill="#1F1914"/><path d="M-16 295.8L0 300.1L16 301.6L32 300.5L48 297.9L64 294.9L80 292.5L96 291.2L112 290.9L128 290.8L144 290L160 287.5L176 283L192 276.8L208 270L224 263.9L240 259.9L256 258.9L272 261.1L288 266L304 272.2L320 278.5L336 283.6L352 287L368 288.5L384 289L400 289.5L416 290.7L432 293.1L448 296.5L464 299.9L480 302.3L496 302.5L496 324L-16 324Z" fill="#19140F"/><path d="M-16 306.1L0 300L16 293.5L32 287.7L48 283.5L64 281.3L80 281.2L96 282.7L112 284.9L128 286.9L144 288.2L160 288.4L176 287.9L192 287.4L208 287.5L224 289.1L240 292.5L256 297.5L272 303.5L288 309.6L304 314.5L320 317.6L336 318.3L352 316.8L368 313.8L384 310.1L400 306.7L416 304.3L432 302.9L448 302.5L464 302.4L480 301.6L496 299.7L496 324L-16 324Z" fill="#130F0C"/></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-arrow-right.svg b/browser/installer/sol/assets/light/sol-installer-arrow-right.svg
+new file mode 100644
+index 00000000..7ee81620
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-arrow-right.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#171310" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></g></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-back.svg b/browser/installer/sol/assets/light/sol-installer-back.svg
+new file mode 100644
+index 00000000..4abcde16
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-back.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#171310" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></g></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-check.svg b/browser/installer/sol/assets/light/sol-installer-check.svg
+new file mode 100644
+index 00000000..f429d5e0
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-check.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#217036" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></g></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-close.svg b/browser/installer/sol/assets/light/sol-installer-close.svg
+new file mode 100644
+index 00000000..97b6785b
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-close.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#171310" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></g></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-engine.svg b/browser/installer/sol/assets/light/sol-installer-engine.svg
+new file mode 100644
+index 00000000..2557da8e
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-engine.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><style>@media (prefers-reduced-motion:no-preference){.pu{transform-box:fill-box;transform-origin:center;animation:pu 2s ease-in-out infinite}@keyframes pu{0%,100%{transform:scale(1)}50%{transform:scale(1.5)}}}</style><path d="M104.8 60.7A36 36 0 1 1 79.3 35.2" fill="none" stroke="#FF8A3D" stroke-width="9" stroke-linecap="round"/><circle cx="70" cy="70" r="9" fill="#171310"/><path d="M96 96l36 36" stroke="#171310" stroke-width="9" stroke-linecap="round"/><circle class="pu" cx="95.5" cy="44.5" r="5.5" fill="#E0A100"/></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-error.svg b/browser/installer/sol/assets/light/sol-installer-error.svg
+new file mode 100644
+index 00000000..395598b4
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-error.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><style>@media (prefers-reduced-motion:no-preference){.sh{animation:sh .5s ease-in-out both}@keyframes sh{0%,100%{transform:translateX(0)}20%{transform:translateX(-7px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(3px)}}}</style><g class="sh"><path d="M131.8 75.5A52 52 0 1 1 84.5 28.2" fill="none" stroke="#B5301F" stroke-width="10" stroke-linecap="round"/><path d="M62 62l36 36M98 62L62 98" fill="none" stroke="#B5301F" stroke-width="10" stroke-linecap="round"/><circle cx="123" cy="37" r="6.5" fill="#B5301F"/></g></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-finish.svg b/browser/installer/sol/assets/light/sol-installer-finish.svg
+new file mode 100644
+index 00000000..d6b89372
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-finish.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" width="480" height="320"><style>@media (prefers-reduced-motion:no-preference){.t0,.t1,.t2{animation:tw 3s ease-in-out infinite}.t1{animation-delay:1s}.t2{animation-delay:2s}@keyframes tw{0%,100%{opacity:.25}50%{opacity:1}}.dr{stroke-dasharray:402;animation:dr 1s cubic-bezier(.65,0,.35,1) both}@keyframes dr{from{stroke-dashoffset:402;opacity:0}1%{opacity:1}to{stroke-dashoffset:0;opacity:1}}.pp{transform-box:fill-box;transform-origin:center;animation:pop .5s cubic-bezier(.34,1.56,.64,1) both}@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}}</style><circle class="t0" cx="456.2" cy="19.8" r="1.3" fill="#6B5F54" opacity="0.75"/><circle class="t1" cx="439.7" cy="83.2" r="0.9" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="463.6" cy="84.3" r="2" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="212.7" cy="10.2" r="1.2" fill="#6B5F54" opacity="0.75"/><circle class="t1" cx="19" cy="22.5" r="1.3" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="296.5" cy="97.9" r="1.2" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="401.6" cy="171.7" r="1.9" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="274.3" cy="130.8" r="1.4" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="78.3" cy="103.7" r="1.6" fill="#6B5F54" opacity="0.75"/><circle class="t0" cx="140.6" cy="68" r="1.8" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="310.8" cy="86.8" r="1" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="106.4" cy="139.7" r="1.3" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="91.5" cy="32.2" r="0.8" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="299.1" cy="49.3" r="1.4" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="208" cy="108.6" r="0.9" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="447.8" cy="163.6" r="1.3" fill="#6B5F54" opacity="0.75"/><circle class="t1" cx="444.3" cy="156.2" r="1.4" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="387.2" cy="131.1" r="1.4" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="317.4" cy="23.7" r="0.8" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="295.2" cy="10.7" r="0.8" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="33.6" cy="103" r="0.8" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="346.4" cy="77.6" r="0.9" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="221.2" cy="18.3" r="0.9" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="82.1" cy="26" r="1.1" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="108.2" cy="55.4" r="0.8" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="364.7" cy="57.1" r="1.9" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="397.1" cy="44.6" r="1.1" fill="#6B5F54" opacity="0.75"/><circle class="t0" cx="177.8" cy="76.1" r="0.9" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="197.5" cy="25.5" r="1.8" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="35.7" cy="144.5" r="1" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="373.6" cy="133.1" r="1.3" fill="#6B5F54" opacity="0.75"/><circle class="t1" cx="16.4" cy="184.6" r="1.6" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="135.2" cy="128" r="0.8" fill="#6B5F54" opacity="0.75"/><circle class="t0" cx="326.8" cy="97.2" r="2" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="44.6" cy="140.9" r="1.9" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="144.4" cy="162.7" r="0.9" fill="#6B5F54" opacity="0.75"/><circle class="t0" cx="21.2" cy="101.6" r="0.9" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="168.9" cy="28.4" r="1.8" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="39.2" cy="105" r="1.7" fill="#6B5F54" opacity="0.75"/><circle class="t0" cx="133.8" cy="105.4" r="1.4" fill="#FF8A3D" opacity="0.75"/><path class="t1" d="M465.6 166L467.6 171.9L473.5 173.9L467.6 175.9L465.6 181.7L463.6 175.9L457.8 173.9L463.6 171.9Z" fill="#E0A100" opacity="0.7"/><path class="t2" d="M70.6 8.1L72.2 12.9L76.9 14.5L72.2 16.1L70.6 20.8L69 16.1L64.2 14.5L69 12.9Z" fill="#FF8A3D" opacity="0.7"/><path class="t0" d="M275.6 52.8L276.9 56.6L280.6 57.8L276.9 59.1L275.6 62.8L274.4 59.1L270.6 57.8L274.4 56.6Z" fill="#E0A100" opacity="0.7"/><path class="t1" d="M369.3 149.3L370.4 152.3L373.4 153.3L370.4 154.4L369.3 157.4L368.3 154.4L365.3 153.3L368.3 152.3Z" fill="#FF8A3D" opacity="0.7"/><path class="dr" d="M240 64a64 64 0 1 1 0 128a64 64 0 1 1 0-128" fill="none" stroke="#FF8A3D" stroke-width="18" stroke-linecap="round"/><circle class="pp" style="animation-delay:.9s" cx="240" cy="128" r="24" fill="#171310"/><path class="pp" style="animation-delay:1.20s" d="M120 82L122.5 89.5L130 92L122.5 94.5L120 102L117.5 94.5L110 92L117.5 89.5Z" fill="#E0A100"/><path class="pp" style="animation-delay:1.32s" d="M366 72L369 81L378 84L369 87L366 96L363 87L354 84L363 81Z" fill="#E0A100"/><path class="pp" style="animation-delay:1.44s" d="M96 163L97.8 168.2L103 170L97.8 171.8L96 177L94.2 171.8L89 170L94.2 168.2Z" fill="#FF8A3D"/><path class="pp" style="animation-delay:1.56s" d="M396 152L398 158L404 160L398 162L396 168L394 162L388 160L394 158Z" fill="#E0A100"/><path class="pp" style="animation-delay:1.68s" d="M310 34L311.5 38.5L316 40L311.5 41.5L310 46L308.5 41.5L304 40L308.5 38.5Z" fill="#E0A100"/><path class="pp" style="animation-delay:1.80s" d="M176 31L177.8 36.2L183 38L177.8 39.8L176 45L174.2 39.8L169 38L174.2 36.2Z" fill="#E0A100"/><path d="M-16 232.6L0 239.5L16 244.4L32 246.6L48 246.4L64 244.8L80 243.2L96 242.6L112 243.3L128 244.9L144 246.3L160 246L176 243.3L192 238L208 230.8L224 223.5L240 217.6L256 214.5L272 214.8L288 218L304 222.8L320 227.8L336 231.6L352 233.5L368 234.1L384 234.1L400 234.9L416 237.2L432 241.3L448 246.4L464 251.1L480 253.9L496 253.7L496 324L-16 324Z" fill="#EFE6DB"/><path d="M-16 232.6L0 239.5L16 244.4L32 246.6L48 246.4L64 244.8L80 243.2L96 242.6L112 243.3L128 244.9L144 246.3L160 246L176 243.3L192 238L208 230.8L224 223.5L240 217.6L256 214.5L272 214.8L288 218L304 222.8L320 227.8L336 231.6L352 233.5L368 234.1L384 234.1L400 234.9L416 237.2L432 241.3L448 246.4L464 251.1L480 253.9L496 253.7" fill="none" stroke="#E8691A" stroke-width="2" stroke-linecap="round"/><path d="M-16 274.6L0 274.7L16 272.1L32 267.6L48 262.6L64 258.4L80 255.6L96 254.5L112 254.4L128 254.5L144 253.6L160 250.9L176 246.2L192 239.8L208 233L224 227L240 223.2L256 222.4L272 224.9L288 230L304 236.7L320 243.5L336 249.2L352 252.9L368 254.7L384 254.9L400 254.8L416 255.2L432 257.1L448 260.6L464 265.2L480 270L496 273.6L496 324L-16 324Z" fill="#E8DDD0"/><path d="M-16 274.6L0 274.7L16 272.1L32 267.6L48 262.6L64 258.4L80 255.6L96 254.5L112 254.4L128 254.5L144 253.6L160 250.9L176 246.2L192 239.8L208 233L224 227L240 223.2L256 222.4L272 224.9L288 230L304 236.7L320 243.5L336 249.2L352 252.9L368 254.7L384 254.9L400 254.8L416 255.2L432 257.1L448 260.6L464 265.2L480 270L496 273.6" fill="none" stroke="#E0A100" stroke-width="1.5" stroke-linecap="round"/><path d="M-16 280.9L0 281.4L16 280.7L32 278.4L48 274.1L64 268.2L80 261.2L96 254L112 247.7L128 243.1L144 240.7L160 240.7L176 242.8L192 246.2L208 250.1L224 253.8L240 256.5L256 258.1L272 258.8L288 259L304 259.6L320 261.1L336 264.1L352 268.6L368 274.3L384 280.6L400 286.5L416 291.1L432 293.7L448 293.7L464 291.4L480 287.1L496 281.7L496 324L-16 324Z" fill="#E0D3C4"/><path d="M-16 295.8L0 300.1L16 301.6L32 300.5L48 297.9L64 294.9L80 292.5L96 291.2L112 290.9L128 290.8L144 290L160 287.5L176 283L192 276.8L208 270L224 263.9L240 259.9L256 258.9L272 261.1L288 266L304 272.2L320 278.5L336 283.6L352 287L368 288.5L384 289L400 289.5L416 290.7L432 293.1L448 296.5L464 299.9L480 302.3L496 302.5L496 324L-16 324Z" fill="#D8C9B8"/><path d="M-16 306.1L0 300L16 293.5L32 287.7L48 283.5L64 281.3L80 281.2L96 282.7L112 284.9L128 286.9L144 288.2L160 288.4L176 287.9L192 287.4L208 287.5L224 289.1L240 292.5L256 297.5L272 303.5L288 309.6L304 314.5L320 317.6L336 318.3L352 316.8L368 313.8L384 310.1L400 306.7L416 304.3L432 302.9L448 302.5L464 302.4L480 301.6L496 299.7L496 324L-16 324Z" fill="#D0BFAC"/></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-import.svg b/browser/installer/sol/assets/light/sol-installer-import.svg
+new file mode 100644
+index 00000000..28778327
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-import.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><style>@media (prefers-reduced-motion:no-preference){.ar{animation:ar 1.6s ease-in-out infinite}@keyframes ar{0%,100%{transform:translateY(0)}50%{transform:translateY(8px)}}}</style><path d="M36 90v26a8 8 0 0 0 8 8h72a8 8 0 0 0 8-8V90" fill="none" stroke="#171310" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><g class="ar"><path d="M80 40v50M62 72l18 18l18-18" fill="none" stroke="#FF8A3D" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="80" cy="26" r="6.5" fill="#E0A100"/></g></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-language.svg b/browser/installer/sol/assets/light/sol-installer-language.svg
+new file mode 100644
+index 00000000..8e22b886
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-language.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><circle cx="80" cy="80" r="48" fill="none" stroke="#171310" stroke-width="8"/><path d="M80 32c-16 14-16 82 0 96c16-14 16-82 0-96z" fill="none" stroke="#FF8A3D" stroke-width="8" stroke-linejoin="round"/><path d="M32 80h96M38.4 56h83.2M38.4 104h83.2" fill="none" stroke="#171310" stroke-width="8" stroke-linecap="round"/><circle cx="124" cy="36" r="6.5" fill="#E0A100"/></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-loading.svg b/browser/installer/sol/assets/light/sol-installer-loading.svg
+new file mode 100644
+index 00000000..f3192f60
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-loading.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><style>@media (prefers-reduced-motion:no-preference){.r{transform-origin:12px 12px;animation:s 1.1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}}</style><g class="r"><path d="M19.9 10.6A8 8 0 1 1 13.4 4.1" fill="none" stroke="#E8691A" stroke-width="2.5" stroke-linecap="round"/><circle cx="17.7" cy="6.3" r="1.7" fill="#E0A100"/></g></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-logo.svg b/browser/installer/sol/assets/light/sol-installer-logo.svg
+new file mode 100644
+index 00000000..b32015b0
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-logo.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="104 104 910 312" width="455" height="156"><path d="M378.9 228.2A123 123 0 1 1 291.8 141.1" fill="none" stroke="#FF8A3D" stroke-width="45.9" stroke-linecap="round"/><circle cx="260" cy="260" r="56.6" fill="#171310"/><circle cx="347" cy="173" r="19.7" fill="#E0A100"/><path d="M545 170V350" stroke="#C9BDB0" stroke-width="6" stroke-linecap="round"/><g fill="none" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"><path d="M712.6 195.5A41 41 0 1 0 679 260A41 41 0 1 1 645.4 324.5" stroke="#171310"/><path d="M909.8 280A57 57 0 1 1 858 228.2" stroke="#FF8A3D"/><path d="M986 178V342" stroke="#171310"/></g></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-progress.svg b/browser/installer/sol/assets/light/sol-installer-progress.svg
+new file mode 100644
+index 00000000..6e1cea04
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-progress.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 16" width="480" height="16"><style>@media (prefers-reduced-motion:no-preference){.m{animation:m 1.4s cubic-bezier(.65,0,.35,1) infinite alternate}@keyframes m{from{transform:translateX(-80px)}to{transform:translateX(240px)}}}</style><rect width="480" height="16" rx="8" fill="#E8DFD4"/><g class="m"><rect x="80" width="160" height="16" rx="8" fill="#E8691A"/><circle cx="228" cy="8" r="4" fill="#E0A100"/></g></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-stars-bg.svg b/browser/installer/sol/assets/light/sol-installer-stars-bg.svg
+new file mode 100644
+index 00000000..28fa7e24
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-stars-bg.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" width="960" height="640"><style>@media (prefers-reduced-motion:no-preference){.t0,.t1,.t2{animation:tw 3s ease-in-out infinite}.t1{animation-delay:1s}.t2{animation-delay:2s}@keyframes tw{0%,100%{opacity:.25}50%{opacity:1}}}</style><rect width="960" height="640" fill="#FBF7F2"/><circle class="t0" cx="21.5" cy="51.6" r="0.9" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="50.7" cy="361.6" r="1" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="722.1" cy="64.5" r="1.6" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="138.4" cy="208.2" r="1.4" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="202.6" cy="229.4" r="0.7" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="893.4" cy="159.1" r="1" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="378.4" cy="230.8" r="1" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="213.9" cy="226.4" r="0.8" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="58.5" cy="76.6" r="1" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="796.2" cy="375.9" r="0.8" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="509.4" cy="172.3" r="1" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="416.4" cy="146" r="1.5" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="216" cy="25.3" r="1.1" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="547.6" cy="188.3" r="1.9" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="927.8" cy="377.6" r="1.9" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="536.3" cy="356.3" r="0.8" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="191.2" cy="350.8" r="1.2" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="909.6" cy="257.7" r="1.9" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="620.4" cy="376.9" r="0.8" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="200.4" cy="133.6" r="1.7" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="538" cy="53.7" r="1.8" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="608.9" cy="365.5" r="1.1" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="680.7" cy="326" r="0.8" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="584.9" cy="199.5" r="2" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="470.8" cy="228.6" r="1.3" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="759.5" cy="234.3" r="2" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="731.5" cy="104.3" r="1.2" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="20.5" cy="148.8" r="1.3" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="943.5" cy="58.9" r="1.8" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="57" cy="237.2" r="1.7" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="899.9" cy="330.6" r="1.4" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="535" cy="200" r="1.2" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="502.6" cy="275.3" r="1.1" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="780.1" cy="130.6" r="0.9" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="746.1" cy="285.6" r="1.6" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="555" cy="71.5" r="1.7" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="205.2" cy="100.8" r="1" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="846.9" cy="123.6" r="1" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="742.1" cy="282" r="0.7" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="587.8" cy="341.3" r="1.4" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="418.8" cy="269.8" r="1.2" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="778.6" cy="152.1" r="1" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="312.7" cy="119.9" r="0.8" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="213" cy="368.6" r="1.6" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="845" cy="177.2" r="1.6" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="402.7" cy="35.2" r="1.1" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="455.4" cy="12.1" r="1.1" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="266.1" cy="115.2" r="1.5" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="389.2" cy="297.5" r="1" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="143.9" cy="244.1" r="1.8" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="640.1" cy="271.9" r="1.2" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="519.9" cy="358.2" r="1.4" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="816.9" cy="124.2" r="1.2" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="210.7" cy="338" r="0.8" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="546.3" cy="364.9" r="0.8" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="907.4" cy="263.1" r="1.1" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="111.5" cy="213.3" r="1" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="472.2" cy="379.3" r="1.7" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="300.5" cy="305.6" r="1" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="819.7" cy="212" r="0.7" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="764.7" cy="172.8" r="1.7" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="637.1" cy="11.3" r="1" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="943.5" cy="182.1" r="0.8" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="545.1" cy="346.6" r="1.5" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="200.1" cy="91" r="1.6" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="798.5" cy="24.4" r="1.3" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="387.4" cy="312.1" r="1.9" fill="#6B5F54" opacity="0.75"/><circle class="t1" cx="412.4" cy="215.8" r="1.3" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="139" cy="226.6" r="0.9" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="368.2" cy="94.6" r="1.1" fill="#FF8A3D" opacity="0.75"/><path class="t1" d="M873.9 289.3L875.8 294.8L881.3 296.7L875.8 298.5L873.9 304L872.1 298.5L866.6 296.7L872.1 294.8Z" fill="#E0A100" opacity="0.7"/><path class="t2" d="M571.9 308L573.4 312.3L577.6 313.7L573.4 315.1L571.9 319.4L570.5 315.1L566.3 313.7L570.5 312.3Z" fill="#FF8A3D" opacity="0.7"/><path class="t0" d="M75 243.5L76.9 249.1L82.6 251L76.9 252.9L75 258.6L73.1 252.9L67.4 251L73.1 249.1Z" fill="#E0A100" opacity="0.7"/><path class="t1" d="M774.2 362.7L775.3 366L778.7 367.1L775.3 368.3L774.2 371.6L773.1 368.3L769.7 367.1L773.1 366Z" fill="#FF8A3D" opacity="0.7"/><path class="t2" d="M810.4 266.8L811.7 270.8L815.6 272.1L811.7 273.4L810.4 277.3L809.1 273.4L805.1 272.1L809.1 270.8Z" fill="#E0A100" opacity="0.7"/><path class="t0" d="M634.7 171.9L635.9 175.5L639.5 176.7L635.9 177.9L634.7 181.5L633.5 177.9L629.9 176.7L633.5 175.5Z" fill="#FF8A3D" opacity="0.7"/><path class="t1" d="M488.9 125.9L490.8 131.6L496.5 133.5L490.8 135.4L488.9 141.1L487 135.4L481.3 133.5L487 131.6Z" fill="#E0A100" opacity="0.7"/><path class="t2" d="M828.1 181.8L829.2 185.3L832.6 186.4L829.2 187.5L828.1 191L826.9 187.5L823.5 186.4L826.9 185.3Z" fill="#FF8A3D" opacity="0.7"/><path class="t0" d="M419.9 62.6L421.2 66.4L424.9 67.6L421.2 68.9L419.9 72.7L418.7 68.9L414.9 67.6L418.7 66.4Z" fill="#E0A100" opacity="0.7"/><path class="t1" d="M312.2 320L313.5 323.9L317.5 325.2L313.5 326.5L312.2 330.4L310.9 326.5L307 325.2L310.9 323.9Z" fill="#FF8A3D" opacity="0.7"/><path class="t2" d="M65.6 123.4L67.2 128.5L72.3 130.1L67.2 131.8L65.6 136.9L63.9 131.8L58.8 130.1L63.9 128.5Z" fill="#E0A100" opacity="0.7"/><path class="t0" d="M803.3 305.6L805 310.7L810.1 312.4L805 314.1L803.3 319.2L801.6 314.1L796.5 312.4L801.6 310.7Z" fill="#FF8A3D" opacity="0.7"/><path class="t1" d="M224.5 192.3L226.1 197.1L230.9 198.7L226.1 200.2L224.5 205L222.9 200.2L218.2 198.7L222.9 197.1Z" fill="#E0A100" opacity="0.7"/><path class="t2" d="M177.2 56.7L178.5 60.6L182.5 61.9L178.5 63.2L177.2 67.1L175.9 63.2L172 61.9L175.9 60.6Z" fill="#FF8A3D" opacity="0.7"/><path class="t0" d="M375.7 168L377 172L380.9 173.3L377 174.6L375.7 178.6L374.3 174.6L370.4 173.3L374.3 172Z" fill="#E0A100" opacity="0.7"/><path class="t1" d="M579.6 252.8L581.3 258.1L586.6 259.8L581.3 261.6L579.6 266.8L577.8 261.6L572.6 259.8L577.8 258.1Z" fill="#FF8A3D" opacity="0.7"/><path d="M-16 438.4L0 444L16 448.5L32 451.5L48 453.1L64 453.3L80 452.5L96 451.1L112 449.6L128 448.5L144 448L160 448.3L176 449.2L192 450.6L208 451.9L224 452.8L240 452.8L256 451.4L272 448.6L288 444.4L304 439L320 432.9L336 426.6L352 420.8L368 416.1L384 412.9L400 411.6L416 412L432 414.1L448 417.5L464 421.6L480 425.9L496 429.8L512 433L528 435.2L544 436.5L560 437L576 437.1L592 437.1L608 437.6L624 438.9L640 441.1L656 444.3L672 448.3L688 452.6L704 456.7L720 460.2L736 462.4L752 462.9L768 461.7L784 458.6L800 453.9L816 448.2L832 441.9L848 435.8L864 430.4L880 426.1L896 423.3L912 421.9L928 421.8L944 422.6L960 423.9L976 425.2L976 644L-16 644Z" fill="#EFE6DB"/><path d="M-16 438.4L0 444L16 448.5L32 451.5L48 453.1L64 453.3L80 452.5L96 451.1L112 449.6L128 448.5L144 448L160 448.3L176 449.2L192 450.6L208 451.9L224 452.8L240 452.8L256 451.4L272 448.6L288 444.4L304 439L320 432.9L336 426.6L352 420.8L368 416.1L384 412.9L400 411.6L416 412L432 414.1L448 417.5L464 421.6L480 425.9L496 429.8L512 433L528 435.2L544 436.5L560 437L576 437.1L592 437.1L608 437.6L624 438.9L640 441.1L656 444.3L672 448.3L688 452.6L704 456.7L720 460.2L736 462.4L752 462.9L768 461.7L784 458.6L800 453.9L816 448.2L832 441.9L848 435.8L864 430.4L880 426.1L896 423.3L912 421.9L928 421.8L944 422.6L960 423.9L976 425.2" fill="none" stroke="#E8691A" stroke-width="2" stroke-linecap="round"/><path d="M-16 506.2L0 505.9L16 504L32 500.9L48 497.1L64 492.9L80 488.9L96 485.4L112 482.7L128 480.9L144 480L160 479.7L176 479.9L192 479.9L208 479.6L224 478.5L240 476.4L256 473.1L272 468.8L288 463.6L304 458L320 452.3L336 447L352 442.7L368 439.8L384 438.5L400 439.1L416 441.3L432 445.1L448 450.1L464 455.7L480 461.5L496 467L512 471.8L528 475.5L544 478.2L560 479.8L576 480.4L592 480.4L608 480.3L624 480.3L640 480.8L656 482.1L672 484.4L688 487.4L704 491.2L720 495.3L736 499.3L752 502.7L768 505.1L784 506.1L800 505.5L816 503.1L832 499.1L848 493.8L864 487.4L880 480.6L896 473.8L912 467.6L928 462.4L944 458.4L960 455.9L976 454.6L976 644L-16 644Z" fill="#E8DDD0"/><path d="M-16 506.2L0 505.9L16 504L32 500.9L48 497.1L64 492.9L80 488.9L96 485.4L112 482.7L128 480.9L144 480L160 479.7L176 479.9L192 479.9L208 479.6L224 478.5L240 476.4L256 473.1L272 468.8L288 463.6L304 458L320 452.3L336 447L352 442.7L368 439.8L384 438.5L400 439.1L416 441.3L432 445.1L448 450.1L464 455.7L480 461.5L496 467L512 471.8L528 475.5L544 478.2L560 479.8L576 480.4L592 480.4L608 480.3L624 480.3L640 480.8L656 482.1L672 484.4L688 487.4L704 491.2L720 495.3L736 499.3L752 502.7L768 505.1L784 506.1L800 505.5L816 503.1L832 499.1L848 493.8L864 487.4L880 480.6L896 473.8L912 467.6L928 462.4L944 458.4L960 455.9L976 454.6" fill="none" stroke="#E0A100" stroke-width="1.5" stroke-linecap="round"/><path d="M-16 532L0 532.3L16 531.9L32 530.8L48 528.6L64 525.4L80 521.2L96 516.1L112 510.4L128 504.4L144 498.4L160 492.8L176 487.9L192 484L208 481.2L224 479.8L240 479.7L256 480.8L272 482.8L288 485.6L304 488.8L320 492.1L336 495.2L352 497.9L368 500.1L384 501.6L400 502.6L416 503.1L432 503.3L448 503.6L464 504L480 505L496 506.6L512 509L528 512.4L544 516.5L560 521.2L576 526.4L592 531.7L608 536.7L624 541.2L640 544.8L656 547.2L672 548.4L688 548.2L704 546.6L720 543.9L736 540.2L752 535.9L768 531.3L784 526.6L800 522.3L816 518.5L832 515.5L848 513.1L864 511.6L880 510.6L896 510L912 509.6L928 509.1L944 508.2L960 506.9L976 504.8L976 644L-16 644Z" fill="#E0D3C4"/><path d="M-16 570.9L0 574.1L16 575.8L32 575.9L48 574.8L64 572.8L80 570.3L96 567.8L112 565.6L128 563.9L144 562.9L160 562.4L176 562.3L192 562.3L208 561.9L224 560.9L240 558.9L256 555.8L272 551.7L288 546.7L304 541.1L320 535.4L336 530L352 525.6L368 522.6L384 521.1L400 521.5L416 523.5L432 527.1L448 531.7L464 537L480 542.4L496 547.5L512 551.8L528 555.2L544 557.5L560 558.9L576 559.6L592 559.9L608 560.2L624 560.8L640 562L656 563.8L672 566.3L688 569.2L704 572.2L720 574.9L736 576.8L752 577.5L768 576.8L784 574.5L800 570.6L816 565.4L832 559.1L848 552.4L864 545.8L880 539.7L896 534.7L912 531L928 528.9L944 528.2L960 528.9L976 530.4L976 644L-16 644Z" fill="#D8C9B8"/><path d="M-16 595.8L0 590.6L16 585.1L32 579.9L48 575.1L64 571.2L80 568.3L96 566.7L112 566.1L128 566.6L144 567.9L160 569.6L176 571.5L192 573.3L208 574.6L224 575.5L240 575.7L256 575.5L272 575L288 574.5L304 574.2L320 574.5L336 575.6L352 577.6L368 580.6L384 584.6L400 589.2L416 594.3L432 599.5L448 604.3L464 608.4L480 611.5L496 613.5L512 614.1L528 613.5L544 611.9L560 609.4L576 606.4L592 603.3L608 600.4L624 597.9L640 596L656 594.8L672 594.1L688 593.8L704 593.7L720 593.5L736 592.8L752 591.5L768 589.5L784 586.6L800 582.9L816 578.7L832 574.3L848 569.9L864 566L880 562.9L896 560.9L912 560.1L928 560.7L944 562.6L960 565.5L976 569.2L976 644L-16 644Z" fill="#D0BFAC"/></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-success.svg b/browser/installer/sol/assets/light/sol-installer-success.svg
+new file mode 100644
+index 00000000..511d238c
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-success.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160"><style>@media (prefers-reduced-motion:no-preference){.dr{stroke-dasharray:327;animation:dr .9s cubic-bezier(.65,0,.35,1) both}@keyframes dr{from{stroke-dashoffset:327;opacity:0}1%{opacity:1}to{stroke-dashoffset:0;opacity:1}}.dc{stroke-dasharray:70;animation:dr2 .5s cubic-bezier(.65,0,.35,1) .8s both}@keyframes dr2{from{stroke-dashoffset:70;opacity:0}1%{opacity:1}to{stroke-dashoffset:0;opacity:1}}.pp{transform-box:fill-box;transform-origin:center;animation:pop .5s cubic-bezier(.34,1.56,.64,1) both;animation-delay:1.2s}@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}}</style><path class="dr" d="M80 28a52 52 0 1 1 0 104a52 52 0 1 1 0-104" fill="none" stroke="#FF8A3D" stroke-width="10" stroke-linecap="round"/><path class="dc" d="M58 82l16 16l30-34" fill="none" stroke="#171310" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><circle class="pp" cx="128" cy="32" r="7" fill="#E0A100"/></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-warning.svg b/browser/installer/sol/assets/light/sol-installer-warning.svg
+new file mode 100644
+index 00000000..63cf43f2
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-warning.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><g fill="none" stroke="#8F6200" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l9.5 16.5h-19zM12 10v4.5"/></g><circle cx="12" cy="17.2" r="1.2" fill="#8F6200"/></svg>
+diff --git a/browser/installer/sol/assets/light/sol-installer-welcome.svg b/browser/installer/sol/assets/light/sol-installer-welcome.svg
+new file mode 100644
+index 00000000..db11d5ec
+--- /dev/null
++++ b/browser/installer/sol/assets/light/sol-installer-welcome.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" width="480" height="320"><style>@media (prefers-reduced-motion:no-preference){.t0,.t1,.t2{animation:tw 3s ease-in-out infinite}.t1{animation-delay:1s}.t2{animation-delay:2s}@keyframes tw{0%,100%{opacity:.25}50%{opacity:1}}.dr{stroke-dasharray:367;animation:dr 1s cubic-bezier(.65,0,.35,1) both}@keyframes dr{from{stroke-dashoffset:367;opacity:0}1%{opacity:1}to{stroke-dashoffset:0;opacity:1}}.pp{transform-box:fill-box;transform-origin:center;animation:pop .5s cubic-bezier(.34,1.56,.64,1) both}@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}}</style><circle class="t0" cx="124.1" cy="100.4" r="1" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="463.1" cy="159.9" r="1.9" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="193.6" cy="184.2" r="1.4" fill="#6B5F54" opacity="0.75"/><circle class="t0" cx="168.8" cy="128.9" r="2" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="196.6" cy="187.1" r="0.7" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="130.7" cy="96" r="1.2" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="149.5" cy="90.8" r="1.7" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="27.3" cy="182.1" r="1.3" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="423.8" cy="187.5" r="0.8" fill="#6B5F54" opacity="0.75"/><circle class="t0" cx="262.3" cy="180.2" r="1.6" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="435.3" cy="174.1" r="0.8" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="422.7" cy="109" r="1.5" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="461.4" cy="99.1" r="1.7" fill="#6B5F54" opacity="0.75"/><circle class="t1" cx="308.5" cy="186.8" r="1.7" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="464.6" cy="177.7" r="0.8" fill="#6B5F54" opacity="0.75"/><circle class="t0" cx="379.6" cy="65.3" r="1.8" fill="#6B5F54" opacity="0.75"/><circle class="t1" cx="393.3" cy="14.9" r="1.4" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="411.5" cy="165.4" r="1.4" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="401.8" cy="50.5" r="1.5" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="110.3" cy="186.1" r="1.1" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="153.1" cy="130" r="2" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="263.3" cy="169.6" r="1" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="366.3" cy="109" r="1.9" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="94.7" cy="63.7" r="1.6" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="84.9" cy="85.8" r="1.4" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="240.3" cy="182.7" r="1.5" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="282.1" cy="88.8" r="1.3" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="21.6" cy="149.6" r="0.9" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="324.2" cy="185.3" r="1.2" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="401.4" cy="79.5" r="1.2" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="459.4" cy="185.4" r="1.4" fill="#FF8A3D" opacity="0.75"/><circle class="t1" cx="198.7" cy="143.7" r="1.3" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="70.3" cy="179.3" r="1.8" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="111.4" cy="84.3" r="1.2" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="267.6" cy="158.3" r="1.1" fill="#6B5F54" opacity="0.75"/><circle class="t2" cx="434.6" cy="146" r="1.1" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="218.3" cy="117.9" r="1.8" fill="#6B5F54" opacity="0.75"/><circle class="t1" cx="263.6" cy="72.7" r="0.8" fill="#FF8A3D" opacity="0.75"/><circle class="t2" cx="233.4" cy="100.7" r="1" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="362.2" cy="43.5" r="1.8" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="438.2" cy="140.4" r="1.5" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="291.9" cy="148.4" r="2" fill="#E0A100" opacity="0.75"/><circle class="t0" cx="361.8" cy="95.9" r="0.9" fill="#E0A100" opacity="0.75"/><circle class="t1" cx="250.6" cy="83.7" r="1.3" fill="#E0A100" opacity="0.75"/><circle class="t2" cx="38.5" cy="92.5" r="0.8" fill="#FF8A3D" opacity="0.75"/><circle class="t0" cx="458.7" cy="31.2" r="0.8" fill="#6B5F54" opacity="0.75"/><path class="t1" d="M101.8 31.9L102.9 35.1L106.1 36.2L102.9 37.3L101.8 40.5L100.7 37.3L97.5 36.2L100.7 35.1Z" fill="#E0A100" opacity="0.7"/><path class="t2" d="M396.3 39L398.1 44.3L403.3 46L398.1 47.8L396.3 53.1L394.5 47.8L389.3 46L394.5 44.3Z" fill="#FF8A3D" opacity="0.7"/><path class="t0" d="M213.2 43.2L215 48.6L220.4 50.4L215 52.2L213.2 57.6L211.4 52.2L206 50.4L211.4 48.6Z" fill="#E0A100" opacity="0.7"/><path class="t1" d="M393.5 44.8L395.1 49.8L400.1 51.5L395.1 53.2L393.5 58.2L391.8 53.2L386.8 51.5L391.8 49.8Z" fill="#FF8A3D" opacity="0.7"/><path class="t2" d="M231.8 103.3L232.9 106.8L236.4 108L232.9 109.2L231.8 112.7L230.6 109.2L227.1 108L230.6 106.8Z" fill="#E0A100" opacity="0.7"/><path class="dr" d="M301.8 111.4A64 64 0 1 1 256.6 66.2" fill="none" stroke="#FF8A3D" stroke-width="18" stroke-linecap="round"/><circle class="pp" style="animation-delay:.9s" cx="240" cy="128" r="24" fill="#171310"/><circle class="pp" style="animation-delay:1.2s" cx="285.3" cy="82.7" r="8" fill="#E0A100"/><path d="M-16 232.6L0 239.5L16 244.4L32 246.6L48 246.4L64 244.8L80 243.2L96 242.6L112 243.3L128 244.9L144 246.3L160 246L176 243.3L192 238L208 230.8L224 223.5L240 217.6L256 214.5L272 214.8L288 218L304 222.8L320 227.8L336 231.6L352 233.5L368 234.1L384 234.1L400 234.9L416 237.2L432 241.3L448 246.4L464 251.1L480 253.9L496 253.7L496 324L-16 324Z" fill="#EFE6DB"/><path d="M-16 232.6L0 239.5L16 244.4L32 246.6L48 246.4L64 244.8L80 243.2L96 242.6L112 243.3L128 244.9L144 246.3L160 246L176 243.3L192 238L208 230.8L224 223.5L240 217.6L256 214.5L272 214.8L288 218L304 222.8L320 227.8L336 231.6L352 233.5L368 234.1L384 234.1L400 234.9L416 237.2L432 241.3L448 246.4L464 251.1L480 253.9L496 253.7" fill="none" stroke="#E8691A" stroke-width="2" stroke-linecap="round"/><path d="M-16 274.6L0 274.7L16 272.1L32 267.6L48 262.6L64 258.4L80 255.6L96 254.5L112 254.4L128 254.5L144 253.6L160 250.9L176 246.2L192 239.8L208 233L224 227L240 223.2L256 222.4L272 224.9L288 230L304 236.7L320 243.5L336 249.2L352 252.9L368 254.7L384 254.9L400 254.8L416 255.2L432 257.1L448 260.6L464 265.2L480 270L496 273.6L496 324L-16 324Z" fill="#E8DDD0"/><path d="M-16 274.6L0 274.7L16 272.1L32 267.6L48 262.6L64 258.4L80 255.6L96 254.5L112 254.4L128 254.5L144 253.6L160 250.9L176 246.2L192 239.8L208 233L224 227L240 223.2L256 222.4L272 224.9L288 230L304 236.7L320 243.5L336 249.2L352 252.9L368 254.7L384 254.9L400 254.8L416 255.2L432 257.1L448 260.6L464 265.2L480 270L496 273.6" fill="none" stroke="#E0A100" stroke-width="1.5" stroke-linecap="round"/><path d="M-16 280.9L0 281.4L16 280.7L32 278.4L48 274.1L64 268.2L80 261.2L96 254L112 247.7L128 243.1L144 240.7L160 240.7L176 242.8L192 246.2L208 250.1L224 253.8L240 256.5L256 258.1L272 258.8L288 259L304 259.6L320 261.1L336 264.1L352 268.6L368 274.3L384 280.6L400 286.5L416 291.1L432 293.7L448 293.7L464 291.4L480 287.1L496 281.7L496 324L-16 324Z" fill="#E0D3C4"/><path d="M-16 295.8L0 300.1L16 301.6L32 300.5L48 297.9L64 294.9L80 292.5L96 291.2L112 290.9L128 290.8L144 290L160 287.5L176 283L192 276.8L208 270L224 263.9L240 259.9L256 258.9L272 261.1L288 266L304 272.2L320 278.5L336 283.6L352 287L368 288.5L384 289L400 289.5L416 290.7L432 293.1L448 296.5L464 299.9L480 302.3L496 302.5L496 324L-16 324Z" fill="#D8C9B8"/><path d="M-16 306.1L0 300L16 293.5L32 287.7L48 283.5L64 281.3L80 281.2L96 282.7L112 284.9L128 286.9L144 288.2L160 288.4L176 287.9L192 287.4L208 287.5L224 289.1L240 292.5L256 297.5L272 303.5L288 309.6L304 314.5L320 317.6L336 318.3L352 316.8L368 313.8L384 310.1L400 306.7L416 304.3L432 302.9L448 302.5L464 302.4L480 301.6L496 299.7L496 324L-16 324Z" fill="#D0BFAC"/></svg>
+diff --git a/browser/installer/sol/moz.build b/browser/installer/sol/moz.build
+new file mode 100644
+index 00000000..31aa4087
+--- /dev/null
++++ b/browser/installer/sol/moz.build
+@@ -0,0 +1,32 @@
++# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
++# vim: set filetype=python:
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++# The Sol installer is not part of the build yet. This file is intentionally
++# not referenced from a parent moz.build; it is wired in by the build
++# integration patch.
++
++Program("sol-installer")
++
++SOURCES += [
++    "src/graphics.cpp",
++    "src/main.cpp",
++    "src/starfield.cpp",
++    "src/theme.cpp",
++]
++
++RCFILE = "sol-installer.rc"
++
++OS_LIBS += [
++    "d2d1",
++    "d3d11",
++    "dwmapi",
++    "dwrite",
++    "dxgi",
++    "shlwapi",
++    "user32",
++]
++
++WIN32_EXE_LDFLAGS += ["-SUBSYSTEM:WINDOWS"]
+diff --git a/browser/installer/sol/sol-installer.rc b/browser/installer/sol/sol-installer.rc
+new file mode 100644
+index 00000000..bbd0c1ba
+--- /dev/null
++++ b/browser/installer/sol/sol-installer.rc
+@@ -0,0 +1,16 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "src/resource.h"
++
++IDR_BG_DARK          RCDATA "assets/dark/sol-installer-stars-bg.svg"
++IDR_BG_LIGHT         RCDATA "assets/light/sol-installer-stars-bg.svg"
++IDR_LOGO_DARK        RCDATA "assets/dark/sol-installer-logo.svg"
++IDR_LOGO_LIGHT       RCDATA "assets/light/sol-installer-logo.svg"
++IDR_ARROW_RIGHT_DARK  RCDATA "assets/dark/sol-installer-arrow-right.svg"
++IDR_ARROW_RIGHT_LIGHT RCDATA "assets/light/sol-installer-arrow-right.svg"
++IDR_ARROW_LEFT_DARK   RCDATA "assets/dark/sol-installer-back.svg"
++IDR_ARROW_LEFT_LIGHT  RCDATA "assets/light/sol-installer-back.svg"
++IDR_CLOSE_DARK       RCDATA "assets/dark/sol-installer-close.svg"
++IDR_CLOSE_LIGHT      RCDATA "assets/light/sol-installer-close.svg"
+diff --git a/browser/installer/sol/src/graphics.cpp b/browser/installer/sol/src/graphics.cpp
+new file mode 100644
+index 00000000..788dc1f0
+--- /dev/null
++++ b/browser/installer/sol/src/graphics.cpp
+@@ -0,0 +1,179 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#include "graphics.h"
++
++#include <shlwapi.h>
++
++bool Graphics::Init(HWND aWindow) {
++  mWindow = aWindow;
++  mTarget.Reset();
++  mContext.Reset();
++  mDevice.Reset();
++  mSwapChain.Reset();
++  mD3d.Reset();
++
++  UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
++  HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
++                                 flags, nullptr, 0, D3D11_SDK_VERSION, &mD3d,
++                                 nullptr, nullptr);
++  if (FAILED(hr)) {
++    hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
++                           nullptr, 0, D3D11_SDK_VERSION, &mD3d, nullptr,
++                           nullptr);
++  }
++  if (FAILED(hr)) return false;
++
++  ComPtr<IDXGIDevice> dxgiDevice;
++  if (FAILED(mD3d.As(&dxgiDevice))) return false;
++
++  if (!mFactory) {
++    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,
++                                 __uuidof(ID2D1Factory1), nullptr,
++                                 reinterpret_cast<void**>(mFactory.GetAddressOf()))))
++      return false;
++  }
++  if (FAILED(mFactory->CreateDevice(dxgiDevice.Get(), &mDevice))) return false;
++  if (FAILED(mDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
++                                          &mContext)))
++    return false;
++
++  if (!mWrite) {
++    if (FAILED(DWriteCreateFactory(
++            DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
++            reinterpret_cast<IUnknown**>(mWrite.GetAddressOf()))))
++      return false;
++  }
++
++  ComPtr<IDXGIAdapter> adapter;
++  if (FAILED(dxgiDevice->GetAdapter(&adapter))) return false;
++  ComPtr<IDXGIFactory2> dxgiFactory;
++  if (FAILED(adapter->GetParent(IID_PPV_ARGS(&dxgiFactory)))) return false;
++
++  DXGI_SWAP_CHAIN_DESC1 desc = {};
++  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
++  desc.SampleDesc.Count = 1;
++  desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
++  desc.BufferCount = 2;
++  desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
++  desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
++  // Width and height 0: taken from the window.
++  if (FAILED(dxgiFactory->CreateSwapChainForHwnd(mD3d.Get(), mWindow, &desc,
++                                                 nullptr, nullptr,
++                                                 &mSwapChain)))
++    return false;
++
++  mContext->SetDpi(mDpi, mDpi);
++  return CreateTarget();
++}
++
++bool Graphics::CreateTarget() {
++  ComPtr<IDXGISurface> surface;
++  if (FAILED(mSwapChain->GetBuffer(0, IID_PPV_ARGS(&surface)))) return false;
++  D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
++      D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
++      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
++      mDpi, mDpi);
++  mTarget.Reset();
++  if (FAILED(mContext->CreateBitmapFromDxgiSurface(surface.Get(), &props,
++                                                   &mTarget)))
++    return false;
++  mContext->SetTarget(mTarget.Get());
++  return true;
++}
++
++void Graphics::Resize(UINT aWidthPx, UINT aHeightPx) {
++  if (!mSwapChain || aWidthPx == 0 || aHeightPx == 0) return;
++  mContext->SetTarget(nullptr);
++  mTarget.Reset();
++  if (SUCCEEDED(mSwapChain->ResizeBuffers(0, aWidthPx, aHeightPx,
++                                          DXGI_FORMAT_UNKNOWN, 0))) {
++    CreateTarget();
++  }
++}
++
++void Graphics::SetDpi(float aDpi) {
++  mDpi = aDpi;
++  if (mContext) {
++    mContext->SetDpi(mDpi, mDpi);
++  }
++}
++
++D2D1_SIZE_F Graphics::SizeDip() const {
++  RECT rc;
++  GetClientRect(mWindow, &rc);
++  float scale = 96.0f / mDpi;
++  return D2D1::SizeF((rc.right - rc.left) * scale, (rc.bottom - rc.top) * scale);
++}
++
++bool Graphics::BeginDraw() {
++  if (!mContext || !mTarget) return false;
++  mContext->BeginDraw();
++  return true;
++}
++
++bool Graphics::EndDraw() {
++  HRESULT hr = mContext->EndDraw();
++  if (hr == static_cast<HRESULT>(D2DERR_RECREATE_TARGET)) return false;
++  hr = mSwapChain->Present(1, 0);
++  if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
++    return false;
++  return true;
++}
++
++// ---- SvgImage ----
++
++bool SvgImage::Loaded() const {
++#if SOL_HAVE_SVG
++  return mDocument != nullptr;
++#else
++  return false;
++#endif
++}
++
++bool SvgImage::Load(Graphics& aGraphics, int aResourceId, float aWidthDip,
++                    float aHeightDip) {
++  mWidth = aWidthDip;
++  mHeight = aHeightDip;
++#if SOL_HAVE_SVG
++  mDocument.Reset();
++  HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(aResourceId), RT_RCDATA);
++  if (!res) return false;
++  HGLOBAL mem = LoadResource(nullptr, res);
++  DWORD size = SizeofResource(nullptr, res);
++  const void* data = mem ? LockResource(mem) : nullptr;
++  if (!data || !size) return false;
++
++  ComPtr<IStream> stream;
++  stream.Attach(SHCreateMemStream(static_cast<const BYTE*>(data), size));
++  if (!stream) return false;
++
++  ComPtr<ID2D1DeviceContext5> ctx5;
++  if (FAILED(aGraphics.Context()->QueryInterface(IID_PPV_ARGS(&ctx5))))
++    return false;  // Needs Windows 10 1703 or newer.
++  return SUCCEEDED(ctx5->CreateSvgDocument(
++      stream.Get(), D2D1::SizeF(aWidthDip, aHeightDip), &mDocument));
++#else
++  (void)aGraphics;
++  (void)aResourceId;
++  return false;
++#endif
++}
++
++void SvgImage::Draw(Graphics& aGraphics, float aX, float aY) {
++#if SOL_HAVE_SVG
++  if (!mDocument) return;
++  ComPtr<ID2D1DeviceContext5> ctx5;
++  if (FAILED(aGraphics.Context()->QueryInterface(IID_PPV_ARGS(&ctx5)))) return;
++  D2D1_MATRIX_3X2_F old;
++  ctx5->GetTransform(&old);
++  ctx5->SetTransform(D2D1::Matrix3x2F::Translation(aX, aY) * old);
++  ctx5->DrawSvgDocument(mDocument.Get());
++  ctx5->SetTransform(old);
++#else
++  (void)aGraphics;
++  (void)aX;
++  (void)aY;
++#endif
++}
+diff --git a/browser/installer/sol/src/graphics.h b/browser/installer/sol/src/graphics.h
+new file mode 100644
+index 00000000..6660e677
+--- /dev/null
++++ b/browser/installer/sol/src/graphics.h
+@@ -0,0 +1,74 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef SOL_INSTALLER_GRAPHICS_H_
++#define SOL_INSTALLER_GRAPHICS_H_
++
++#include <windows.h>
++#include <d2d1_1.h>
++#include <d3d11.h>
++#include <dwrite.h>
++#include <dxgi1_2.h>
++#include <wrl/client.h>
++
++#if defined(__has_include)
++#  if __has_include(<d2d1_3.h>)
++#    include <d2d1_3.h>
++#    define SOL_HAVE_SVG 1
++#  endif
++#endif
++#ifndef SOL_HAVE_SVG
++#  define SOL_HAVE_SVG 0
++#endif
++
++using Microsoft::WRL::ComPtr;
++
++// Direct2D on a DXGI swap chain. All drawing coordinates are DIPs: the
++// device context has the window DPI set.
++class Graphics {
++ public:
++  bool Init(HWND aWindow);
++  void Resize(UINT aWidthPx, UINT aHeightPx);
++  void SetDpi(float aDpi);
++
++  bool BeginDraw();
++  // Returns false when the device was lost and has to be recreated.
++  bool EndDraw();
++
++  ID2D1DeviceContext* Context() const { return mContext.Get(); }
++  IDWriteFactory* WriteFactory() const { return mWrite.Get(); }
++  D2D1_SIZE_F SizeDip() const;
++
++ private:
++  bool CreateTarget();
++
++  HWND mWindow = nullptr;
++  float mDpi = 96.0f;
++  ComPtr<ID3D11Device> mD3d;
++  ComPtr<ID2D1Factory1> mFactory;
++  ComPtr<ID2D1Device> mDevice;
++  ComPtr<ID2D1DeviceContext> mContext;
++  ComPtr<IDXGISwapChain1> mSwapChain;
++  ComPtr<ID2D1Bitmap1> mTarget;
++  ComPtr<IDWriteFactory> mWrite;
++};
++
++// An SVG asset from the RCDATA resources. Direct2D draws the final static
++// state of the SVG; CSS animations inside the file are ignored.
++class SvgImage {
++ public:
++  bool Load(Graphics& aGraphics, int aResourceId, float aWidthDip,
++            float aHeightDip);
++  void Draw(Graphics& aGraphics, float aX, float aY);
++  bool Loaded() const;
++
++ private:
++#if SOL_HAVE_SVG
++  ComPtr<ID2D1SvgDocument> mDocument;
++#endif
++  float mWidth = 0;
++  float mHeight = 0;
++};
++
++#endif  // SOL_INSTALLER_GRAPHICS_H_
+diff --git a/browser/installer/sol/src/main.cpp b/browser/installer/sol/src/main.cpp
+new file mode 100644
+index 00000000..ff00ad74
+--- /dev/null
++++ b/browser/installer/sol/src/main.cpp
+@@ -0,0 +1,495 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++// Sol installer foundation: window, starry background, Welcome screen and the
++// navigation between the eight phases. The phases after Welcome are empty
++// screens for now. Nothing is installed by this program yet.
++
++#include <windows.h>
++#include <windowsx.h>
++#include <dwmapi.h>
++
++#include <cmath>
++#include <vector>
++
++#include "graphics.h"
++#include "phase.h"
++#include "resource.h"
++#include "starfield.h"
++#include "theme.h"
++
++namespace {
++
++constexpr wchar_t kClassName[] = L"SolInstallerWindow";
++constexpr wchar_t kTitle[] = L"Sol Setup";
++constexpr float kWidthDip = 960.0f;
++constexpr float kHeightDip = 640.0f;
++constexpr float kDragHeightDip = 56.0f;
++
++enum ButtonId { kNone = 0, kNext = 1, kBack = 2, kClose = 3 };
++
++struct Button {
++  ButtonId id;
++  D2D1_POINT_2F center;
++  float radius;
++};
++
++// DWMWA_WINDOW_CORNER_PREFERENCE and DWMWCP_ROUND (Windows 11, ignored before).
++constexpr DWORD kCornerPreference = 33;
++constexpr int kCornerRound = 2;
++
++class App {
++ public:
++  bool Create(HINSTANCE aInstance);
++  void Run();
++
++ private:
++  static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
++  LRESULT OnMessage(HWND, UINT, WPARAM, LPARAM);
++
++  void LoadAssets();
++  void CreateDeviceResources();
++  void ReloadTheme();
++  void UpdateAnimationSetting();
++  void Tick();
++  void Render();
++
++  std::vector<Button> Buttons() const;
++  ButtonId HitTest(float aXDip, float aYDip) const;
++  void Activate(ButtonId aId);
++  float ToDip(int aPx) const { return aPx * 96.0f / mDpi; }
++
++  void DrawBackground(ID2D1DeviceContext* aCtx, D2D1_SIZE_F aSize);
++  void DrawContent(ID2D1DeviceContext* aCtx, D2D1_SIZE_F aSize, Phase aPhase);
++  void DrawButton(ID2D1DeviceContext* aCtx, const Button& aButton);
++  void DrawCentered(ID2D1DeviceContext* aCtx, const wchar_t* aText,
++                    IDWriteTextFormat* aFormat, float aY, float aHeight,
++                    D2D1_SIZE_F aSize, const D2D1_COLOR_F& aColor);
++
++  HWND mWindow = nullptr;
++  float mDpi = 96.0f;
++  Graphics mGraphics;
++  Theme mTheme = Theme::Make(true);
++  Navigator mNav;
++  Starfield mStars;
++  bool mReducedMotion = false;
++
++  SvgImage mBackground, mLogo, mArrowRight, mArrowLeft, mClose;
++  ComPtr<ID2D1SolidColorBrush> mBrush;
++  ComPtr<IDWriteTextFormat> mTaglineFormat, mTitleFormat, mSmallFormat;
++
++  ButtonId mHover = kNone;
++  ButtonId mPressed = kNone;
++  ButtonId mFocus = kNone;
++  bool mFocusVisible = false;
++  bool mTrackingMouse = false;
++  LARGE_INTEGER mLastTick = {};
++  LARGE_INTEGER mFrequency = {};
++};
++
++bool App::Create(HINSTANCE aInstance) {
++  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
++
++  WNDCLASSEXW wc = {};
++  wc.cbSize = sizeof(wc);
++  wc.style = CS_HREDRAW | CS_VREDRAW;
++  wc.lpfnWndProc = WndProc;
++  wc.hInstance = aInstance;
++  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
++  wc.lpszClassName = kClassName;
++  if (!RegisterClassExW(&wc)) return false;
++
++  UINT dpi = GetDpiForSystem();
++  int w = int(kWidthDip * dpi / 96.0f);
++  int h = int(kHeightDip * dpi / 96.0f);
++  RECT work;
++  SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
++  int x = work.left + ((work.right - work.left) - w) / 2;
++  int y = work.top + ((work.bottom - work.top) - h) / 2;
++
++  mWindow = CreateWindowExW(WS_EX_APPWINDOW, kClassName, kTitle,
++                            WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, x, y, w, h,
++                            nullptr, nullptr, aInstance, this);
++  if (!mWindow) return false;
++
++  int corner = kCornerRound;
++  DwmSetWindowAttribute(mWindow, kCornerPreference, &corner, sizeof(corner));
++
++  mDpi = float(GetDpiForWindow(mWindow));
++  mGraphics.SetDpi(mDpi);
++  QueryPerformanceFrequency(&mFrequency);
++  QueryPerformanceCounter(&mLastTick);
++  ReloadTheme();
++  UpdateAnimationSetting();
++  if (!mGraphics.Init(mWindow)) return false;
++  CreateDeviceResources();
++  LoadAssets();
++
++  ShowWindow(mWindow, SW_SHOW);
++  if (!mReducedMotion) {
++    SetTimer(mWindow, 1, 16, nullptr);
++  }
++  return true;
++}
++
++void App::Run() {
++  MSG msg;
++  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
++    TranslateMessage(&msg);
++    DispatchMessageW(&msg);
++  }
++}
++
++LRESULT CALLBACK App::WndProc(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
++  App* self;
++  if (aMsg == WM_NCCREATE) {
++    auto* cs = reinterpret_cast<CREATESTRUCTW*>(aL);
++    self = static_cast<App*>(cs->lpCreateParams);
++    SetWindowLongPtrW(aWnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
++    self->mWindow = aWnd;
++  } else {
++    self = reinterpret_cast<App*>(GetWindowLongPtrW(aWnd, GWLP_USERDATA));
++  }
++  if (!self) return DefWindowProcW(aWnd, aMsg, aW, aL);
++  return self->OnMessage(aWnd, aMsg, aW, aL);
++}
++
++LRESULT App::OnMessage(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
++  switch (aMsg) {
++    case WM_PAINT:
++      Render();
++      ValidateRect(aWnd, nullptr);
++      return 0;
++    case WM_ERASEBKGND:
++      return 1;
++    case WM_SIZE:
++      mGraphics.Resize(LOWORD(aL), HIWORD(aL));
++      return 0;
++    case WM_DPICHANGED: {
++      mDpi = float(HIWORD(aW));
++      mGraphics.SetDpi(mDpi);
++      auto* r = reinterpret_cast<RECT*>(aL);
++      SetWindowPos(aWnd, nullptr, r->left, r->top, r->right - r->left,
++                   r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
++      LoadAssets();
++      return 0;
++    }
++    case WM_SETTINGCHANGE:
++      if (aL && lstrcmpW(reinterpret_cast<LPCWSTR>(aL), L"ImmersiveColorSet") == 0) {
++        ReloadTheme();
++        LoadAssets();
++        InvalidateRect(aWnd, nullptr, FALSE);
++      } else {
++        UpdateAnimationSetting();
++      }
++      return 0;
++    case WM_TIMER:
++      Tick();
++      return 0;
++    case WM_NCHITTEST: {
++      POINT pt = {GET_X_LPARAM(aL), GET_Y_LPARAM(aL)};
++      ScreenToClient(aWnd, &pt);
++      float x = ToDip(pt.x), y = ToDip(pt.y);
++      if (y >= 0 && y < kDragHeightDip && HitTest(x, y) == kNone) {
++        return HTCAPTION;
++      }
++      return HTCLIENT;
++    }
++    case WM_MOUSEMOVE: {
++      ButtonId hit = HitTest(ToDip(GET_X_LPARAM(aL)), ToDip(GET_Y_LPARAM(aL)));
++      if (hit != mHover) {
++        mHover = hit;
++        InvalidateRect(aWnd, nullptr, FALSE);
++      }
++      if (!mTrackingMouse) {
++        TRACKMOUSEEVENT t = {sizeof(t), TME_LEAVE, aWnd, 0};
++        TrackMouseEvent(&t);
++        mTrackingMouse = true;
++      }
++      return 0;
++    }
++    case WM_MOUSELEAVE:
++      mTrackingMouse = false;
++      mHover = kNone;
++      InvalidateRect(aWnd, nullptr, FALSE);
++      return 0;
++    case WM_LBUTTONDOWN:
++      mPressed = HitTest(ToDip(GET_X_LPARAM(aL)), ToDip(GET_Y_LPARAM(aL)));
++      mFocusVisible = false;
++      if (mPressed != kNone) SetCapture(aWnd);
++      InvalidateRect(aWnd, nullptr, FALSE);
++      return 0;
++    case WM_LBUTTONUP: {
++      ButtonId hit = HitTest(ToDip(GET_X_LPARAM(aL)), ToDip(GET_Y_LPARAM(aL)));
++      ButtonId pressed = mPressed;
++      mPressed = kNone;
++      ReleaseCapture();
++      InvalidateRect(aWnd, nullptr, FALSE);
++      if (pressed != kNone && pressed == hit) Activate(pressed);
++      return 0;
++    }
++    case WM_KEYDOWN: {
++      switch (aW) {
++        case VK_RIGHT:
++          Activate(kNext);
++          break;
++        case VK_LEFT:
++        case VK_BACK:
++          Activate(kBack);
++          break;
++        case VK_ESCAPE:
++          Activate(kClose);
++          break;
++        case VK_RETURN:
++        case VK_SPACE:
++          Activate(mFocus != kNone ? mFocus : kNext);
++          break;
++        case VK_TAB: {
++          std::vector<Button> buttons = Buttons();
++          std::vector<ButtonId> order;
++          for (const Button& b : buttons) order.push_back(b.id);
++          if (order.empty()) break;
++          size_t i = 0;
++          for (; i < order.size(); ++i) {
++            if (order[i] == mFocus) break;
++          }
++          bool back = GetKeyState(VK_SHIFT) < 0;
++          if (i == order.size()) {
++            i = back ? order.size() - 1 : 0;
++          } else {
++            i = back ? (i + order.size() - 1) % order.size()
++                     : (i + 1) % order.size();
++          }
++          mFocus = order[i];
++          mFocusVisible = true;
++          break;
++        }
++        default:
++          return 0;
++      }
++      InvalidateRect(aWnd, nullptr, FALSE);
++      return 0;
++    }
++    case WM_DESTROY:
++      KillTimer(aWnd, 1);
++      PostQuitMessage(0);
++      return 0;
++  }
++  return DefWindowProcW(aWnd, aMsg, aW, aL);
++}
++
++void App::ReloadTheme() { mTheme = Theme::Make(SystemUsesDarkApps()); }
++
++void App::UpdateAnimationSetting() {
++  BOOL animations = TRUE;
++  SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0);
++  mReducedMotion = !animations;
++  mNav.SetReducedMotion(mReducedMotion);
++  if (mWindow) {
++    if (mReducedMotion) {
++      KillTimer(mWindow, 1);
++    } else {
++      SetTimer(mWindow, 1, 16, nullptr);
++    }
++  }
++}
++
++void App::CreateDeviceResources() {
++  ID2D1DeviceContext* ctx = mGraphics.Context();
++  mBrush.Reset();
++  ctx->CreateSolidColorBrush(mTheme.text, &mBrush);
++
++  auto makeFormat = [&](float aSize, DWRITE_FONT_WEIGHT aWeight,
++                        ComPtr<IDWriteTextFormat>& aOut) {
++    aOut.Reset();
++    if (SUCCEEDED(mGraphics.WriteFactory()->CreateTextFormat(
++            L"Segoe UI", nullptr, aWeight, DWRITE_FONT_STYLE_NORMAL,
++            DWRITE_FONT_STRETCH_NORMAL, aSize, L"en-us", &aOut))) {
++      aOut->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
++      aOut->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
++    }
++  };
++  makeFormat(20.0f, DWRITE_FONT_WEIGHT_NORMAL, mTaglineFormat);
++  makeFormat(32.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, mTitleFormat);
++  makeFormat(16.0f, DWRITE_FONT_WEIGHT_NORMAL, mSmallFormat);
++}
++
++void App::LoadAssets() {
++  bool dark = mTheme.dark;
++  mBackground.Load(mGraphics, dark ? IDR_BG_DARK : IDR_BG_LIGHT, 960, 640);
++  mLogo.Load(mGraphics, dark ? IDR_LOGO_DARK : IDR_LOGO_LIGHT, 364, 125);
++  mArrowRight.Load(mGraphics,
++                   dark ? IDR_ARROW_RIGHT_DARK : IDR_ARROW_RIGHT_LIGHT, 28, 28);
++  mArrowLeft.Load(mGraphics, dark ? IDR_ARROW_LEFT_DARK : IDR_ARROW_LEFT_LIGHT,
++                  28, 28);
++  mClose.Load(mGraphics, dark ? IDR_CLOSE_DARK : IDR_CLOSE_LIGHT, 20, 20);
++}
++
++void App::Tick() {
++  LARGE_INTEGER now;
++  QueryPerformanceCounter(&now);
++  float dt = float(now.QuadPart - mLastTick.QuadPart) / float(mFrequency.QuadPart);
++  mLastTick = now;
++  dt = std::min(dt, 0.1f);
++  mNav.Update(dt);
++  mStars.Update(dt);
++  InvalidateRect(mWindow, nullptr, FALSE);
++}
++
++std::vector<Button> App::Buttons() const {
++  std::vector<Button> out;
++  D2D1_SIZE_F size = D2D1::SizeF(kWidthDip, kHeightDip);
++  if (mNav.CanGoBack()) {
++    out.push_back({kBack, D2D1::Point2F(56.0f, 76.0f), 22.0f});
++  }
++  if (mNav.CanGoNext()) {
++    out.push_back({kNext, D2D1::Point2F(size.width / 2, 520.0f), 28.0f});
++  }
++  out.push_back({kClose, D2D1::Point2F(size.width - 40.0f, 28.0f), 16.0f});
++  return out;
++}
++
++ButtonId App::HitTest(float aX, float aY) const {
++  for (const Button& b : Buttons()) {
++    float dx = aX - b.center.x, dy = aY - b.center.y;
++    if (dx * dx + dy * dy <= b.radius * b.radius) return b.id;
++  }
++  return kNone;
++}
++
++void App::Activate(ButtonId aId) {
++  switch (aId) {
++    case kNext:
++      mNav.Next();
++      break;
++    case kBack:
++      mNav.Back();
++      break;
++    case kClose:
++      DestroyWindow(mWindow);
++      return;
++    default:
++      return;
++  }
++  mFocus = kNone;
++  mHover = kNone;
++  InvalidateRect(mWindow, nullptr, FALSE);
++}
++
++void App::DrawCentered(ID2D1DeviceContext* aCtx, const wchar_t* aText,
++                       IDWriteTextFormat* aFormat, float aY, float aHeight,
++                       D2D1_SIZE_F aSize, const D2D1_COLOR_F& aColor) {
++  if (!aFormat) return;
++  mBrush->SetColor(aColor);
++  aCtx->DrawText(aText, UINT32(wcslen(aText)), aFormat,
++                 D2D1::RectF(0, aY, aSize.width, aY + aHeight), mBrush.Get());
++}
++
++void App::DrawBackground(ID2D1DeviceContext* aCtx, D2D1_SIZE_F aSize) {
++  aCtx->Clear(mTheme.background);
++  mBackground.Draw(mGraphics, 0, 0);
++  if (mReducedMotion) return;
++  for (const Star& s : mStars.Stars()) {
++    mBrush->SetColor(mTheme.stars[s.color]);
++    mBrush->SetOpacity(mStars.Opacity(s) * 0.8f);
++    aCtx->FillEllipse(
++        D2D1::Ellipse(D2D1::Point2F(s.x * aSize.width, s.y * aSize.height),
++                      s.radius, s.radius),
++        mBrush.Get());
++  }
++  mBrush->SetOpacity(1.0f);
++}
++
++void App::DrawContent(ID2D1DeviceContext* aCtx, D2D1_SIZE_F aSize, Phase aPhase) {
++  if (aPhase == Phase::Welcome) {
++    // Sol logo next to the name (one asset), tagline below.
++    mLogo.Draw(mGraphics, (aSize.width - 364.0f) / 2, 150.0f);
++    DrawCentered(aCtx, L"Less noise. More web.", mTaglineFormat.Get(), 300.0f,
++                 40.0f, aSize, mTheme.muted);
++    return;
++  }
++  DrawCentered(aCtx, PhaseTitle(aPhase), mTitleFormat.Get(), 230.0f, 50.0f,
++               aSize, mTheme.text);
++  DrawCentered(aCtx, L"This step is not built yet.", mSmallFormat.Get(), 290.0f,
++               30.0f, aSize, mTheme.muted);
++}
++
++void App::DrawButton(ID2D1DeviceContext* aCtx, const Button& aButton) {
++  bool hover = mHover == aButton.id;
++  bool pressed = mPressed == aButton.id;
++  D2D1_MATRIX_3X2_F old;
++  aCtx->GetTransform(&old);
++  float scale = pressed ? 0.96f : 1.0f;
++  aCtx->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, aButton.center) * old);
++
++  if (aButton.id != kClose || hover) {
++    D2D1_COLOR_F fill = hover ? mTheme.accent : mTheme.text;
++    fill.a = hover ? 0.20f : 0.08f;
++    mBrush->SetColor(fill);
++    aCtx->FillEllipse(D2D1::Ellipse(aButton.center, aButton.radius, aButton.radius),
++                      mBrush.Get());
++  }
++  if (aButton.id == kNext) {
++    mArrowRight.Draw(mGraphics, aButton.center.x - 14, aButton.center.y - 14);
++  } else if (aButton.id == kBack) {
++    mArrowLeft.Draw(mGraphics, aButton.center.x - 14, aButton.center.y - 14);
++  } else if (aButton.id == kClose) {
++    mClose.Draw(mGraphics, aButton.center.x - 10, aButton.center.y - 10);
++  }
++  if (mFocusVisible && mFocus == aButton.id) {
++    mBrush->SetColor(mTheme.accent);
++    aCtx->DrawEllipse(
++        D2D1::Ellipse(aButton.center, aButton.radius + 4, aButton.radius + 4),
++        mBrush.Get(), 2.0f);
++  }
++  aCtx->SetTransform(old);
++}
++
++void App::Render() {
++  if (!mGraphics.BeginDraw()) {
++    return;
++  }
++  ID2D1DeviceContext* ctx = mGraphics.Context();
++  D2D1_SIZE_F size = D2D1::SizeF(kWidthDip, kHeightDip);
++
++  DrawBackground(ctx, size);
++
++  auto layer = [&](float aOpacity, Phase aPhase) {
++    D2D1_LAYER_PARAMETERS1 params = D2D1::LayerParameters1(
++        D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
++        D2D1::IdentityMatrix(), aOpacity, nullptr, D2D1_LAYER_OPTIONS1_NONE);
++    ctx->PushLayer(&params, nullptr);
++    DrawContent(ctx, size, aPhase);
++    ctx->PopLayer();
++  };
++  if (mNav.InTransition()) {
++    layer(1.0f - mNav.Progress(), mNav.From());
++    layer(mNav.Progress(), mNav.To());
++  } else {
++    DrawContent(ctx, size, mNav.To());
++  }
++
++  for (const Button& b : Buttons()) {
++    DrawButton(ctx, b);
++  }
++
++  if (!mGraphics.EndDraw()) {
++    // Device lost: recreate everything and draw again on the next paint.
++    if (mGraphics.Init(mWindow)) {
++      CreateDeviceResources();
++      LoadAssets();
++    }
++  }
++}
++
++}  // namespace
++
++int WINAPI wWinMain(HINSTANCE aInstance, HINSTANCE, PWSTR, int) {
++  App app;
++  if (!app.Create(aInstance)) {
++    return 1;
++  }
++  app.Run();
++  return 0;
++}
+diff --git a/browser/installer/sol/src/phase.h b/browser/installer/sol/src/phase.h
+new file mode 100644
+index 00000000..0f808525
+--- /dev/null
++++ b/browser/installer/sol/src/phase.h
+@@ -0,0 +1,84 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef SOL_INSTALLER_PHASE_H_
++#define SOL_INSTALLER_PHASE_H_
++
++#include <algorithm>
++
++// The phases of the installer, in order.
++enum class Phase {
++  Welcome,
++  ImportData,
++  SelectBrowser,
++  SelectDataTypes,
++  SelectEngine,
++  SelectLanguage,
++  Install,
++  FirstRun,
++  Count,
++};
++
++inline const wchar_t* PhaseTitle(Phase p) {
++  switch (p) {
++    case Phase::Welcome: return L"Welcome";
++    case Phase::ImportData: return L"Import data";
++    case Phase::SelectBrowser: return L"Select browser";
++    case Phase::SelectDataTypes: return L"Select data types";
++    case Phase::SelectEngine: return L"Select engine";
++    case Phase::SelectLanguage: return L"Select language";
++    case Phase::Install: return L"Install";
++    case Phase::FirstRun: return L"First run";
++    default: return L"";
++  }
++}
++
++// Moves between phases with a short cross fade. Rendering asks for the phase
++// that is fading out (From), the phase that is fading in (To) and the progress.
++class Navigator {
++ public:
++  static constexpr float kTransitionSeconds = 0.2f;
++
++  Phase Current() const { return mTo; }
++  Phase From() const { return mFrom; }
++  Phase To() const { return mTo; }
++  bool InTransition() const { return mT < 1.0f; }
++  // 0 -> 1 during a transition, 1 when idle.
++  float Progress() const { return mT; }
++
++  bool CanGoNext() const { return Index(mTo) + 1 < Index(Phase::Count); }
++  bool CanGoBack() const { return Index(mTo) > 0; }
++
++  bool Next() { return GoTo(CanGoNext() ? Phase(Index(mTo) + 1) : mTo); }
++  bool Back() { return GoTo(CanGoBack() ? Phase(Index(mTo) - 1) : mTo); }
++
++  // reducedMotion: jump straight to the new phase.
++  void SetReducedMotion(bool aReduced) { mReduced = aReduced; }
++
++  void Update(float aSeconds) {
++    if (mT < 1.0f) {
++      mT = std::min(1.0f, mT + aSeconds / kTransitionSeconds);
++    }
++  }
++
++ private:
++  static int Index(Phase p) { return static_cast<int>(p); }
++
++  bool GoTo(Phase aTarget) {
++    if (aTarget == mTo) {
++      return false;
++    }
++    mFrom = mTo;
++    mTo = aTarget;
++    mT = mReduced ? 1.0f : 0.0f;
++    return true;
++  }
++
++  Phase mFrom = Phase::Welcome;
++  Phase mTo = Phase::Welcome;
++  float mT = 1.0f;
++  bool mReduced = false;
++};
++
++#endif  // SOL_INSTALLER_PHASE_H_
+diff --git a/browser/installer/sol/src/resource.h b/browser/installer/sol/src/resource.h
+new file mode 100644
+index 00000000..c92c6a2f
+--- /dev/null
++++ b/browser/installer/sol/src/resource.h
+@@ -0,0 +1,22 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef SOL_INSTALLER_RESOURCE_H_
++#define SOL_INSTALLER_RESOURCE_H_
++
++// SVG assets embedded as RCDATA. The dark variant is the base id, the light
++// variant is the base id + 1. To replace an asset, replace the file in
++// assets/dark and assets/light; no code change is needed.
++#define IDR_BG_DARK 101
++#define IDR_BG_LIGHT 102
++#define IDR_LOGO_DARK 111
++#define IDR_LOGO_LIGHT 112
++#define IDR_ARROW_RIGHT_DARK 121
++#define IDR_ARROW_RIGHT_LIGHT 122
++#define IDR_ARROW_LEFT_DARK 131
++#define IDR_ARROW_LEFT_LIGHT 132
++#define IDR_CLOSE_DARK 141
++#define IDR_CLOSE_LIGHT 142
++
++#endif  // SOL_INSTALLER_RESOURCE_H_
+diff --git a/browser/installer/sol/src/starfield.cpp b/browser/installer/sol/src/starfield.cpp
+new file mode 100644
+index 00000000..d52a0847
+--- /dev/null
++++ b/browser/installer/sol/src/starfield.cpp
+@@ -0,0 +1,49 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#include "starfield.h"
++
++#include <cmath>
++
++namespace {
++// xorshift32, deterministic.
++uint32_t Next(uint32_t& s) {
++  s ^= s << 13;
++  s ^= s >> 17;
++  s ^= s << 5;
++  return s;
++}
++float Unit(uint32_t& s) { return (Next(s) & 0xFFFFFF) / float(0x1000000); }
++}  // namespace
++
++Starfield::Starfield(int aCount, uint32_t aSeed) {
++  uint32_t s = aSeed ? aSeed : 1u;
++  mStars.reserve(aCount);
++  for (int i = 0; i < aCount; ++i) {
++    Star star;
++    star.x = Unit(s);
++    star.y = Unit(s);
++    star.radius = 0.7f + Unit(s) * 1.2f;
++    star.phase = Unit(s) * 3.0f;
++    star.driftX = (Unit(s) - 0.5f) * 0.004f;
++    star.color = int(Unit(s) * 3.0f) % 3;
++    mStars.push_back(star);
++  }
++}
++
++void Starfield::Update(float aSeconds) {
++  mTime += aSeconds;
++  for (Star& star : mStars) {
++    star.x += star.driftX * aSeconds;
++    if (star.x < 0.0f) star.x += 1.0f;
++    if (star.x > 1.0f) star.x -= 1.0f;
++  }
++}
++
++float Starfield::Opacity(const Star& aStar) const {
++  const float kTwoPi = 6.2831853f;
++  float t = std::fmod(mTime + aStar.phase, 3.0f) / 3.0f;
++  // Same shape as the SVG twinkle: 0.25 -> 1 -> 0.25.
++  return 0.625f + 0.375f * std::sin(t * kTwoPi - 1.5707963f);
++}
+diff --git a/browser/installer/sol/src/starfield.h b/browser/installer/sol/src/starfield.h
+new file mode 100644
+index 00000000..f05bc0b2
+--- /dev/null
++++ b/browser/installer/sol/src/starfield.h
+@@ -0,0 +1,37 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef SOL_INSTALLER_STARFIELD_H_
++#define SOL_INSTALLER_STARFIELD_H_
++
++#include <cstdint>
++#include <vector>
++
++// A small native star layer drawn over the static background. The SVG
++// background cannot animate in Direct2D (it ignores CSS animations), so the
++// twinkle is simulated here. Positions are normalised (0..1) and the layout
++// is deterministic, so it looks the same on every start.
++struct Star {
++  float x, y;       // 0..1
++  float radius;     // DIP
++  float phase;      // seconds offset of the twinkle
++  float driftX;     // normalised units per second (very slow)
++  int color;        // index into the theme palette, 0..2
++};
++
++class Starfield {
++ public:
++  explicit Starfield(int aCount = 70, uint32_t aSeed = 0x501u);
++
++  void Update(float aSeconds);
++  const std::vector<Star>& Stars() const { return mStars; }
++  // 0.25 .. 1.0, one 3 second cycle.
++  float Opacity(const Star& aStar) const;
++
++ private:
++  std::vector<Star> mStars;
++  float mTime = 0.0f;
++};
++
++#endif  // SOL_INSTALLER_STARFIELD_H_
+diff --git a/browser/installer/sol/src/theme.cpp b/browser/installer/sol/src/theme.cpp
+new file mode 100644
+index 00000000..f59b906c
+--- /dev/null
++++ b/browser/installer/sol/src/theme.cpp
+@@ -0,0 +1,20 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#include "theme.h"
++
++#include <windows.h>
++
++bool SystemUsesDarkApps() {
++  DWORD value = 1;
++  DWORD size = sizeof(value);
++  if (RegGetValueW(HKEY_CURRENT_USER,
++                   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\"
++                   L"Personalize",
++                   L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value,
++                   &size) != ERROR_SUCCESS) {
++    return true;  // Sol's default look is dark.
++  }
++  return value == 0;
++}
+diff --git a/browser/installer/sol/src/theme.h b/browser/installer/sol/src/theme.h
+new file mode 100644
+index 00000000..f8fc1929
+--- /dev/null
++++ b/browser/installer/sol/src/theme.h
+@@ -0,0 +1,51 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef SOL_INSTALLER_THEME_H_
++#define SOL_INSTALLER_THEME_H_
++
++#include <d2d1.h>
++
++// Colours of the Sol installer. They match the colours that are fixed inside
++// the dark and light SVG assets, so native drawing blends with the SVGs.
++struct Theme {
++  bool dark = true;
++  D2D1_COLOR_F background;
++  D2D1_COLOR_F text;
++  D2D1_COLOR_F muted;
++  D2D1_COLOR_F accent;
++  D2D1_COLOR_F stars[3];
++
++  static D2D1_COLOR_F Rgb(unsigned aHex, float aAlpha = 1.0f) {
++    return D2D1::ColorF(aHex, aAlpha);
++  }
++
++  static Theme Make(bool aDark) {
++    Theme t;
++    t.dark = aDark;
++    if (aDark) {
++      t.background = Rgb(0x171310);
++      t.text = Rgb(0xF5F7FA);
++      t.muted = Rgb(0xA89B8E);
++      t.accent = Rgb(0xFF8A3D);
++      t.stars[0] = Rgb(0xF5F7FA);
++      t.stars[1] = Rgb(0xFFC94A);
++      t.stars[2] = Rgb(0xFF8A3D);
++    } else {
++      t.background = Rgb(0xFBF7F2);
++      t.text = Rgb(0x171310);
++      t.muted = Rgb(0x6B5F54);
++      t.accent = Rgb(0xE8691A);
++      t.stars[0] = Rgb(0xE0A100);
++      t.stars[1] = Rgb(0xFF8A3D);
++      t.stars[2] = Rgb(0x6B5F54);
++    }
++    return t;
++  }
++};
++
++// True when Windows is set to the dark app mode.
++bool SystemUsesDarkApps();
++
++#endif  // SOL_INSTALLER_THEME_H_
+-- 
+2.43.0
+

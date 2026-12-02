@@ -1,0 +1,718 @@
+From 32b30c48c720db74018de928f1ae081c4d464ace Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Wed, 2 Dec 2026 04:52:06 +0000
+Subject: [PATCH] Sol installer import wizard: detect, copy to staging, summary
+
+Connects the import wizard of the installer.
+
+- Detects the default profile of Chrome, Edge, Opera (Chromium) and Zen,
+  Firefox (Gecko, through profiles.ini). Browsers that are not found are
+  shown disabled.
+- A worker thread copies the files of the selected data types (bookmarks,
+  history, cookies, open tabs, settings, extensions list) into
+  %LOCALAPPDATA%\Sol\import-staging\<browser>\ and writes manifest.json
+  (schema 1). Files are read with full sharing, so a running browser is
+  usually fine. Chromium extensions are listed by id only.
+- The Import summary shows what was copied per data type (files and size),
+  what was not found and what could not be read.
+- Nothing is parsed, decrypted or uploaded by the installer; Sol reads the
+  staging folder on first start. Passwords stay disabled until the security
+  review.
+
+No NSIS, workflow or firefox.exe change.
+---
+ browser/installer/sol/README.md        |  15 +-
+ browser/installer/sol/src/importer.cpp | 463 +++++++++++++++++++++++++
+ browser/installer/sol/src/importer.h   |  39 ++-
+ browser/installer/sol/src/main.cpp     |  44 ++-
+ 4 files changed, 541 insertions(+), 20 deletions(-)
+
+diff --git a/browser/installer/sol/README.md b/browser/installer/sol/README.md
+index 75a07099..19bfba5a 100644
+--- a/browser/installer/sol/README.md
++++ b/browser/installer/sol/README.md
+@@ -4,8 +4,19 @@ A standalone Windows installer program with its own UI. It does not use the
+ Firefox installer UI (`browser/installer/windows/nsis` is not touched) and has
+ no Firefox or Mozilla branding.
+ 
+-Status: window, starry background and the screens of all phases (UI only).
+-The import is not connected yet and nothing is installed.
++Status: window, starry background, the screens of all phases and the import
++wizard. The Install phase is a preview; nothing is installed yet.
++
++## Import wizard
++
++Import data, Select browser, Select data types and Import summary. The
++installer finds the default profile of Chrome, Edge, Zen, Opera or Firefox and
++copies the files that hold the selected data into
++`%LOCALAPPDATA%\Sol\import-staging\<browser>\`, with a `manifest.json`
++(schema 1). It does not parse, decrypt or upload anything: Sol reads the
++staging folder on first start, where the migration code lives, and deletes it.
++Passwords are not imported (security review first). Cookies of newer Chromium
++versions may be unreadable for Sol. Chromium extensions are listed by id only.
+ 
+ Phases: Welcome, Import data, Select browser, Select data types, Select
+ engine, Select language, Install, First run.
+diff --git a/browser/installer/sol/src/importer.cpp b/browser/installer/sol/src/importer.cpp
+index f71620eb..45e3a129 100644
+--- a/browser/installer/sol/src/importer.cpp
++++ b/browser/installer/sol/src/importer.cpp
+@@ -4,7 +4,259 @@
+ 
+ #include "importer.h"
+ 
++#include <shlobj.h>
++
++#include <algorithm>
+ #include <cwchar>
++#include <map>
++
++namespace {
++
++bool IsChromium(BrowserId aId) {
++  return aId == BrowserId::Chrome || aId == BrowserId::Edge ||
++         aId == BrowserId::Opera;
++}
++
++std::wstring KnownFolder(REFKNOWNFOLDERID aId) {
++  PWSTR path = nullptr;
++  std::wstring out;
++  if (SUCCEEDED(SHGetKnownFolderPath(aId, 0, nullptr, &path)) && path) {
++    out = path;
++  }
++  CoTaskMemFree(path);
++  return out;
++}
++
++bool Exists(const std::wstring& aPath) {
++  return GetFileAttributesW(aPath.c_str()) != INVALID_FILE_ATTRIBUTES;
++}
++
++bool IsDir(const std::wstring& aPath) {
++  DWORD a = GetFileAttributesW(aPath.c_str());
++  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
++}
++
++std::wstring Join(const std::wstring& a, const std::wstring& b) {
++  if (a.empty()) return b;
++  if (a.back() == L'\\') return a + b;
++  return a + L"\\" + b;
++}
++
++bool EnsureDir(const std::wstring& aPath) {
++  if (IsDir(aPath)) return true;
++  size_t slash = aPath.find_last_of(L'\\');
++  if (slash != std::wstring::npos && slash > 2) {
++    EnsureDir(aPath.substr(0, slash));
++  }
++  return CreateDirectoryW(aPath.c_str(), nullptr) || IsDir(aPath);
++}
++
++// Copies a file that another process may have open (browsers lock their
++// databases). Reads with full sharing, so it works on most running browsers.
++bool CopyShared(const std::wstring& aSrc, const std::wstring& aDst,
++                unsigned long long& aBytes) {
++  HANDLE in = CreateFileW(aSrc.c_str(), GENERIC_READ,
++                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++  if (in == INVALID_HANDLE_VALUE) return false;
++  EnsureDir(aDst.substr(0, aDst.find_last_of(L'\\')));
++  HANDLE out = CreateFileW(aDst.c_str(), GENERIC_WRITE, 0, nullptr,
++                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++  if (out == INVALID_HANDLE_VALUE) {
++    CloseHandle(in);
++    return false;
++  }
++  std::vector<char> buf(64 * 1024);
++  bool ok = true;
++  for (;;) {
++    DWORD got = 0;
++    if (!ReadFile(in, buf.data(), DWORD(buf.size()), &got, nullptr)) {
++      ok = false;
++      break;
++    }
++    if (got == 0) break;
++    DWORD put = 0;
++    if (!WriteFile(out, buf.data(), got, &put, nullptr) || put != got) {
++      ok = false;
++      break;
++    }
++    aBytes += got;
++  }
++  CloseHandle(in);
++  CloseHandle(out);
++  if (!ok) DeleteFileW(aDst.c_str());
++  return ok;
++}
++
++// Copies a directory tree (small ones, like session folders).
++void CopyTree(const std::wstring& aSrc, const std::wstring& aDst, int& aFiles,
++              unsigned long long& aBytes, int aDepth = 0) {
++  if (aDepth > 4) return;
++  WIN32_FIND_DATAW fd;
++  HANDLE h = FindFirstFileW(Join(aSrc, L"*").c_str(), &fd);
++  if (h == INVALID_HANDLE_VALUE) return;
++  do {
++    std::wstring name = fd.cFileName;
++    if (name == L"." || name == L"..") continue;
++    if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
++    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
++      CopyTree(Join(aSrc, name), Join(aDst, name), aFiles, aBytes, aDepth + 1);
++    } else if (CopyShared(Join(aSrc, name), Join(aDst, name), aBytes)) {
++      ++aFiles;
++    }
++  } while (FindNextFileW(h, &fd));
++  FindClose(h);
++}
++
++// A source: a path relative to the profile folder (file or folder). rootFile
++// means relative to the Chromium "User Data" folder instead.
++struct Source {
++  const wchar_t* path;
++  bool rootFile;
++};
++
++std::vector<Source> SourcesFor(BrowserId aBrowser, DataType aType) {
++  if (IsChromium(aBrowser)) {
++    switch (aType) {
++      case kBookmarks: return {{L"Bookmarks", false}};
++      case kHistory: return {{L"History", false}};
++      case kCookies: return {{L"Network\\Cookies", false}, {L"Local State", true}};
++      case kOpenTabs: return {{L"Sessions", false}};
++      case kSettings: return {{L"Preferences", false}};
++      default: return {};
++    }
++  }
++  switch (aType) {  // Firefox and Zen
++    case kBookmarks:
++    case kHistory:
++      return {{L"places.sqlite", false}, {L"places.sqlite-wal", false}};
++    case kCookies: return {{L"cookies.sqlite", false}, {L"cookies.sqlite-wal", false}};
++    case kOpenTabs:
++      return {{L"sessionstore-backups\\recovery.jsonlz4", false},
++              {L"sessionstore.jsonlz4", false}};
++    case kExtensions: return {{L"extensions.json", false}};
++    case kSettings: return {{L"prefs.js", false}};
++    default: return {};
++  }
++}
++
++// Chromium extensions are listed by folder name only (not copied): they are
++// not compatible with Sol and the folder can be very large.
++void ListChromiumExtensions(const std::wstring& aProfile,
++                            std::vector<std::wstring>& aOut) {
++  WIN32_FIND_DATAW fd;
++  HANDLE h = FindFirstFileW(Join(Join(aProfile, L"Extensions"), L"*").c_str(), &fd);
++  if (h == INVALID_HANDLE_VALUE) return;
++  do {
++    std::wstring name = fd.cFileName;
++    if (name != L"." && name != L".." &&
++        (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
++      aOut.push_back(name);
++    }
++  } while (FindNextFileW(h, &fd));
++  FindClose(h);
++}
++
++// Default profile of a Firefox-based browser from profiles.ini.
++std::wstring FirefoxProfile(const std::wstring& aRoot) {
++  std::wstring ini = Join(aRoot, L"profiles.ini");
++  wchar_t buf[2048];
++  // Install sections point at the profile that is really used.
++  std::wstring chosen;
++  for (int i = 0; i < 20 && chosen.empty(); ++i) {
++    wchar_t section[64];
++    swprintf(section, 64, L"Profile%d", i);
++    GetPrivateProfileStringW(section, L"Path", L"", buf, 2048, ini.c_str());
++    if (!buf[0]) continue;
++    wchar_t isDefault[8];
++    GetPrivateProfileStringW(section, L"Default", L"0", isDefault, 8, ini.c_str());
++    if (isDefault[0] == L'1') {
++      chosen = buf;
++      UINT rel = GetPrivateProfileIntW(section, L"IsRelative", 1, ini.c_str());
++      std::replace(chosen.begin(), chosen.end(), L'/', L'\\');
++      return rel ? Join(aRoot, chosen) : chosen;
++    }
++  }
++  // Fall back to the first profile that has a places database.
++  WIN32_FIND_DATAW fd;
++  HANDLE h = FindFirstFileW(Join(Join(aRoot, L"Profiles"), L"*").c_str(), &fd);
++  if (h != INVALID_HANDLE_VALUE) {
++    do {
++      std::wstring name = fd.cFileName;
++      if (name == L"." || name == L".." || !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
++      std::wstring p = Join(Join(aRoot, L"Profiles"), name);
++      if (Exists(Join(p, L"prefs.js"))) {
++        FindClose(h);
++        return p;
++      }
++    } while (FindNextFileW(h, &fd));
++    FindClose(h);
++  }
++  return L"";
++}
++
++void AppendJsonString(std::wstring& aOut, const std::wstring& aText) {
++  aOut += L'"';
++  aOut += JsonEscape(aText);
++  aOut += L'"';
++}
++
++std::string ToUtf8(const std::wstring& aText) {
++  if (aText.empty()) return "";
++  int n = WideCharToMultiByte(CP_UTF8, 0, aText.data(), int(aText.size()),
++                              nullptr, 0, nullptr, nullptr);
++  std::string out(n, '\0');
++  WideCharToMultiByte(CP_UTF8, 0, aText.data(), int(aText.size()), &out[0], n,
++                      nullptr, nullptr);
++  return out;
++}
++
++const wchar_t* TypeName(DataType aType) {
++  switch (aType) {
++    case kBookmarks: return L"bookmarks";
++    case kHistory: return L"history";
++    case kPasswords: return L"passwords";
++    case kCookies: return L"cookies";
++    case kOpenTabs: return L"openTabs";
++    case kExtensions: return L"extensions";
++    case kSettings: return L"settings";
++  }
++  return L"";
++}
++
++const wchar_t* StatusName(ImportStatus aStatus) {
++  switch (aStatus) {
++    case ImportStatus::Copied: return L"copied";
++    case ImportStatus::NotFound: return L"notFound";
++    case ImportStatus::Failed: return L"failed";
++    case ImportStatus::NotAvailable: return L"notAvailable";
++    default: return L"skipped";
++  }
++}
++
++}  // namespace
++
++std::wstring JsonEscape(const std::wstring& aText) {
++  std::wstring out;
++  for (wchar_t c : aText) {
++    switch (c) {
++      case L'"': out += L"\\\""; break;
++      case L'\\': out += L"\\\\"; break;
++      case L'\n': out += L"\\n"; break;
++      case L'\r': out += L"\\r"; break;
++      case L'\t': out += L"\\t"; break;
++      default:
++        if (c < 0x20) {
++          wchar_t esc[8];
++          swprintf(esc, 8, L"\\u%04x", unsigned(c));
++          out += esc;
++        } else {
++          out += c;
++        }
++    }
++  }
++  return out;
++}
+ 
+ std::wstring FormatBytes(unsigned long long aBytes) {
+   wchar_t buf[32];
+@@ -17,3 +269,214 @@ std::wstring FormatBytes(unsigned long long aBytes) {
+   }
+   return buf;
+ }
++
++std::vector<BrowserInfo> DetectBrowsers() {
++  std::wstring local = KnownFolder(FOLDERID_LocalAppData);
++  std::wstring roaming = KnownFolder(FOLDERID_RoamingAppData);
++  std::vector<BrowserInfo> out;
++
++  auto chromium = [&](BrowserId id, const wchar_t* name, std::wstring root,
++                      bool profileIsRoot) {
++    BrowserInfo b;
++    b.id = id;
++    b.name = name;
++    b.userDataRoot = root;
++    std::wstring profile = profileIsRoot ? root : Join(root, L"Default");
++    if (IsDir(profile) && Exists(Join(profile, profileIsRoot ? L"Preferences" : L"Preferences"))) {
++      b.installed = true;
++      b.profilePath = profile;
++    }
++    out.push_back(b);
++  };
++  auto firefox = [&](BrowserId id, const wchar_t* name, std::wstring root) {
++    BrowserInfo b;
++    b.id = id;
++    b.name = name;
++    b.userDataRoot = root;
++    std::wstring profile = IsDir(root) ? FirefoxProfile(root) : L"";
++    if (!profile.empty() && IsDir(profile)) {
++      b.installed = true;
++      b.profilePath = profile;
++    }
++    out.push_back(b);
++  };
++
++  chromium(BrowserId::Chrome, L"Chrome", Join(local, L"Google\\Chrome\\User Data"), false);
++  chromium(BrowserId::Edge, L"Edge", Join(local, L"Microsoft\\Edge\\User Data"), false);
++  firefox(BrowserId::Zen, L"Zen", Join(roaming, L"zen"));
++  chromium(BrowserId::Opera, L"Opera", Join(roaming, L"Opera Software\\Opera Stable"), true);
++  firefox(BrowserId::Firefox, L"Firefox", Join(roaming, L"Mozilla\\Firefox"));
++  return out;
++}
++
++ImportJob::ImportJob(HWND aWindow, UINT aDoneMessage, BrowserInfo aBrowser,
++                     unsigned aDataTypes)
++    : mWindow(aWindow),
++      mDoneMessage(aDoneMessage),
++      mBrowser(std::move(aBrowser)),
++      mDataTypes(aDataTypes) {}
++
++ImportJob::~ImportJob() {
++  mCancel = true;
++  if (mThread) {
++    WaitForSingleObject(mThread, 5000);
++    CloseHandle(mThread);
++  }
++}
++
++void ImportJob::Start() {
++  mThread = CreateThread(nullptr, 0, ThreadProc, this, 0, nullptr);
++}
++
++float ImportJob::Progress() const {
++  int total = std::max(1, mTotal.load());
++  return std::min(1.0f, float(mDone.load()) / float(total));
++}
++
++DWORD WINAPI ImportJob::ThreadProc(LPVOID aParam) {
++  static_cast<ImportJob*>(aParam)->Run();
++  return 0;
++}
++
++void ImportJob::Run() {
++  auto result = std::make_unique<ImportResult>();
++  result->browser = mBrowser.name;
++
++  std::wstring staging = Join(KnownFolder(FOLDERID_LocalAppData), L"Sol\\import-staging");
++  staging = Join(staging, mBrowser.name);
++  result->stagingDir = staging;
++
++  // Start from an empty staging folder for this browser.
++  if (IsDir(staging)) {
++    // Remove old files (one level of subfolders is enough for our layout).
++    WIN32_FIND_DATAW fd;
++    HANDLE h = FindFirstFileW(Join(staging, L"*").c_str(), &fd);
++    if (h != INVALID_HANDLE_VALUE) {
++      do {
++        std::wstring name = fd.cFileName;
++        if (name == L"." || name == L"..") continue;
++        std::wstring p = Join(staging, name);
++        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
++          wchar_t from[MAX_PATH + 2] = {};
++          wcsncpy(from, p.c_str(), MAX_PATH);
++          SHFILEOPSTRUCTW op = {};
++          op.wFunc = FO_DELETE;
++          op.pFrom = from;
++          op.fFlags = FOF_NO_UI | FOF_SILENT | FOF_NOCONFIRMATION;
++          SHFileOperationW(&op);
++        } else {
++          DeleteFileW(p.c_str());
++        }
++      } while (FindNextFileW(h, &fd));
++      FindClose(h);
++    }
++  }
++  if (!EnsureDir(staging)) {
++    result->error = L"Could not create the staging folder.";
++    PostMessageW(mWindow, mDoneMessage, 0, reinterpret_cast<LPARAM>(result.release()));
++    return;
++  }
++
++  // Count the steps for the progress bar.
++  const DataType kAll[] = {kBookmarks, kHistory, kPasswords, kCookies,
++                           kOpenTabs, kExtensions, kSettings};
++  int total = 0;
++  for (DataType t : kAll) {
++    if (mDataTypes & t) ++total;
++  }
++  mTotal = std::max(1, total);
++
++  std::wstring placesDone;  // places.sqlite is shared by bookmarks and history
++  std::vector<std::wstring> extensionIds;
++  std::map<DataType, std::vector<std::wstring>> copiedFiles;
++
++  for (DataType type : kAll) {
++    ImportItemResult item;
++    item.type = type;
++    if (!(mDataTypes & type)) {
++      result->items.push_back(item);
++      continue;
++    }
++    if (mCancel) break;
++
++    if (type == kPasswords) {
++      // Credentials are not handled by the installer (security review first).
++      item.status = ImportStatus::NotAvailable;
++    } else if (type == kExtensions && IsChromium(mBrowser.id)) {
++      ListChromiumExtensions(mBrowser.profilePath, extensionIds);
++      item.status = extensionIds.empty() ? ImportStatus::NotFound : ImportStatus::Copied;
++      item.files = int(extensionIds.size());
++    } else {
++      bool any = false, failed = false;
++      for (const Source& s : SourcesFor(mBrowser.id, type)) {
++        std::wstring base = s.rootFile ? mBrowser.userDataRoot : mBrowser.profilePath;
++        std::wstring src = Join(base, s.path);
++        if (!Exists(src)) continue;
++        std::wstring rel = std::wstring(s.rootFile ? L"root\\" : L"profile\\") + s.path;
++        std::wstring dst = Join(staging, rel);
++        if (placesDone.find(std::wstring(L"|") + s.path + L"|") != std::wstring::npos) {
++          any = true;  // already copied for bookmarks
++          continue;
++        }
++        if (IsDir(src)) {
++          int files = 0;
++          CopyTree(src, dst, files, item.bytes);
++          item.files += files;
++          any = any || files > 0;
++        } else if (CopyShared(src, dst, item.bytes)) {
++          ++item.files;
++          any = true;
++          copiedFiles[type].push_back(rel);
++          if (type == kBookmarks && !IsChromium(mBrowser.id)) {
++            placesDone += std::wstring(L"|") + s.path + L"|";
++          }
++        } else {
++          failed = true;
++        }
++      }
++      item.status = any ? ImportStatus::Copied
++                        : (failed ? ImportStatus::Failed : ImportStatus::NotFound);
++    }
++    result->items.push_back(item);
++    ++mDone;
++  }
++
++  // manifest.json (schema 1).
++  std::wstring json = L"{\n  \"schema\": 1,\n  \"browser\": ";
++  AppendJsonString(json, mBrowser.name);
++  json += L",\n  \"engine\": ";
++  AppendJsonString(json, IsChromium(mBrowser.id) ? L"chromium" : L"gecko");
++  json += L",\n  \"profilePath\": ";
++  AppendJsonString(json, mBrowser.profilePath);
++  json += L",\n  \"items\": {";
++  bool first = true;
++  for (const ImportItemResult& item : result->items) {
++    if (item.status == ImportStatus::Skipped) continue;
++    json += first ? L"\n    " : L",\n    ";
++    first = false;
++    AppendJsonString(json, TypeName(item.type));
++    json += L": { \"status\": ";
++    AppendJsonString(json, StatusName(item.status));
++    json += L", \"files\": " + std::to_wstring(item.files) + L" }";
++  }
++  json += L"\n  },\n  \"extensionIds\": [";
++  for (size_t i = 0; i < extensionIds.size(); ++i) {
++    if (i) json += L", ";
++    AppendJsonString(json, extensionIds[i]);
++  }
++  json += L"],\n  \"notes\": \"Files are copies of the source browser's files. Protected data (for example cookies in newer Chromium versions) may not be readable by Sol.\"\n}\n";
++  {
++    std::string utf8 = ToUtf8(json);
++    HANDLE out = CreateFileW(Join(staging, L"manifest.json").c_str(), GENERIC_WRITE,
++                             0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
++                             nullptr);
++    DWORD written = 0;
++    result->ok = out != INVALID_HANDLE_VALUE &&
++                 WriteFile(out, utf8.data(), DWORD(utf8.size()), &written, nullptr) &&
++                 written == utf8.size();
++    if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
++  }
++  if (!result->ok) result->error = L"Could not write manifest.json.";
++
++  PostMessageW(mWindow, mDoneMessage, 0, reinterpret_cast<LPARAM>(result.release()));
++}
+diff --git a/browser/installer/sol/src/importer.h b/browser/installer/sol/src/importer.h
+index 1853f816..f4db4700 100644
+--- a/browser/installer/sol/src/importer.h
++++ b/browser/installer/sol/src/importer.h
+@@ -7,11 +7,18 @@
+ 
+ #include <windows.h>
+ 
++#include <atomic>
+ #include <memory>
+ #include <string>
+ #include <vector>
+ 
+-// Types of the import wizard. The import itself is added by a later patch.
++// Import of browser data for the installer.
++//
++// The installer does not parse, decrypt or upload anything. It finds the
++// profile of the selected browser and copies the files that hold the selected
++// data into a staging folder, together with a manifest.json. Sol reads the
++// staging folder on first start, where the real migration code (and the
++// decryption of protected data) lives, and deletes it afterwards.
+ 
+ enum class BrowserId { Chrome, Edge, Zen, Opera, Firefox, Count };
+ 
+@@ -34,6 +41,8 @@ struct BrowserInfo {
+   std::wstring userDataRoot;   // Chromium: the "User Data" folder
+ };
+ 
++std::vector<BrowserInfo> DetectBrowsers();
++
+ enum class ImportStatus { Skipped, Copied, NotFound, Failed, NotAvailable };
+ 
+ struct ImportItemResult {
+@@ -51,7 +60,35 @@ struct ImportResult {
+   std::wstring error;
+ };
+ 
++// Runs on a worker thread. When it is done it posts aDoneMessage to aWindow;
++// WPARAM is 0 and LPARAM is a pointer to a heap ImportResult that the
++// receiver takes ownership of (delete it).
++class ImportJob {
++ public:
++  ImportJob(HWND aWindow, UINT aDoneMessage, BrowserInfo aBrowser,
++            unsigned aDataTypes);
++  ~ImportJob();
++  void Start();
++  // 0..1.
++  float Progress() const;
++  void Cancel() { mCancel = true; }
++
++ private:
++  static DWORD WINAPI ThreadProc(LPVOID aParam);
++  void Run();
++
++  HWND mWindow;
++  UINT mDoneMessage;
++  BrowserInfo mBrowser;
++  unsigned mDataTypes;
++  HANDLE mThread = nullptr;
++  std::atomic<int> mDone{0};
++  std::atomic<int> mTotal{1};
++  std::atomic<bool> mCancel{false};
++};
++
+ // Pure helpers (also used by the UI).
+ std::wstring FormatBytes(unsigned long long aBytes);
++std::wstring JsonEscape(const std::wstring& aText);
+ 
+ #endif  // SOL_INSTALLER_IMPORTER_H_
+diff --git a/browser/installer/sol/src/main.cpp b/browser/installer/sol/src/main.cpp
+index d77b46dd..ec579810 100644
+--- a/browser/installer/sol/src/main.cpp
++++ b/browser/installer/sol/src/main.cpp
+@@ -4,9 +4,9 @@
+ 
+ // Sol installer: window, starry background and the screens of the nine
+ // phases (Welcome, Import data, Select browser, Select data types, Import
+-// summary, Select engine, Select language, Install, First run). The screens
+-// are UI only: the import is not connected yet and the Install phase is a
+-// preview. Nothing is installed.
++// summary, Select engine, Select language, Install, First run). The import
++// wizard copies data into a staging folder for Sol (see importer.h). The
++// Install phase is a preview: nothing is installed yet.
+ 
+ #include <windows.h>
+ #include <windowsx.h>
+@@ -32,6 +32,7 @@ namespace {
+ constexpr wchar_t kClassName[] = L"SolInstallerWindow";
+ constexpr wchar_t kTitle[] = L"Sol Setup";
+ constexpr float kDragHeightDip = 56.0f;
++constexpr UINT kMsgImportDone = WM_APP + 1;
+ constexpr UINT kMsgActivate = WM_APP + 2;
+ 
+ // DWMWA_WINDOW_CORNER_PREFERENCE and DWMWCP_ROUND (Windows 11, ignored before).
+@@ -77,6 +78,7 @@ class App final : public AccessibilityHost {
+   void Rebuild();
+   void GoToPhase(Phase aPhase);
+   void StartImport();
++  void OnImportDone(ImportResult* aResult);
+   void ActivateId(int aId);
+   void SetFocus(int aId);
+   std::vector<int> FocusOrder() const;
+@@ -111,6 +113,8 @@ class App final : public AccessibilityHost {
+   std::vector<Item> mItems;  // content + navigation items of mScreen
+   mutable std::mutex mItemsMutex;
+ 
++  std::unique_ptr<ImportJob> mImport;
++
+   SvgImage mBackground, mLogo, mArrowRight, mArrowLeft, mClose;
+   ComPtr<ID2D1SolidColorBrush> mBrush;
+   ComPtr<IDWriteTextFormat> mTaglineFormat, mTitleFormat, mSmallFormat;
+@@ -165,15 +169,7 @@ bool App::Create(HINSTANCE aInstance) {
+   CreateDeviceResources();
+   LoadAssets();
+ 
+-  // Placeholder list until browser detection exists: all browsers selectable.
+-  for (int i = 0; i < int(BrowserId::Count); ++i) {
+-    static const wchar_t* const kNames[] = {L"Chrome", L"Edge", L"Zen", L"Opera", L"Firefox"};
+-    BrowserInfo b;
+-    b.id = static_cast<BrowserId>(i);
+-    b.name = kNames[i];
+-    b.installed = true;
+-    mModel.browsers.push_back(b);
+-  }
++  mModel.browsers = DetectBrowsers();
+   accessibility::Init(this);
+   Rebuild();
+ 
+@@ -245,6 +241,9 @@ LRESULT App::OnMessage(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
+     case WM_TIMER:
+       Tick();
+       return 0;
++    case kMsgImportDone:
++      OnImportDone(reinterpret_cast<ImportResult*>(aL));
++      return 0;
+     case kMsgActivate:
+       ActivateId(int(aW));
+       return 0;
+@@ -327,6 +326,7 @@ LRESULT App::OnMessage(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
+     }
+     case WM_DESTROY:
+       KillTimer(aWnd, 1);
++      mImport.reset();
+       PostQuitMessage(0);
+       return 0;
+   }
+@@ -432,11 +432,21 @@ void App::GoToPhase(Phase aPhase) {
+ }
+ 
+ void App::StartImport() {
+-  // UI only: no data is read. The summary tells that the import is not connected.
+-  auto result = std::make_shared<ImportResult>();
+-  result->error = L"Import is not connected yet.";
+-  mModel.importResult = result;
++  if (mModel.browser < 0 || mModel.browser >= int(mModel.browsers.size())) return;
++  mModel.importState = Model::ImportState::Running;
++  mImport = std::make_unique<ImportJob>(mWindow, kMsgImportDone,
++                                        mModel.browsers[mModel.browser],
++                                        mModel.dataTypes & ~unsigned(kPasswords));
++  mImport->Start();
++}
++
++void App::OnImportDone(ImportResult* aResult) {
++  std::unique_ptr<ImportResult> owned(aResult);
++  mImport.reset();
++  if (mNav.To() != Phase::ImportSummary || !owned) return;  // user left already
++  mModel.importResult = std::move(owned);
+   mModel.importState = Model::ImportState::Done;
++  Rebuild();
+ }
+ 
+ const Item* App::FindItem(int aId) const {
+@@ -658,7 +668,7 @@ void App::DrawProgress(ID2D1DeviceContext* aCtx, Phase aPhase) {
+ 
+   float segLeft, segWidth;
+   if (aPhase == Phase::ImportSummary) {
+-    float p = 0.0f;
++    float p = mImport ? mImport->Progress() : 0.0f;
+     segLeft = left;
+     segWidth = std::max(14.0f, width * p);
+   } else {
+-- 
+2.43.0
+

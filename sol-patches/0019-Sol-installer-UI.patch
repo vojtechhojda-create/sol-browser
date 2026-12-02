@@ -1,0 +1,2072 @@
+From 9fc31bec98dabf18c9f481ba19daf1e53c5de465 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Wed, 2 Dec 2026 04:52:05 +0000
+Subject: [PATCH] Sol installer UI: all screens, selection controls, progress,
+ accessibility
+
+Completes the Sol installer UI. Every phase has its screen: Welcome, Import
+data, Select browser, Select data types, Import summary, Select engine,
+Select language, Install (progress animation, preview only) and First run.
+
+- Items: radio rows, check rows, action rows, info rows, round navigation
+  buttons; hover, pressed and focus states; keyboard (Tab, Up, Down, Space,
+  Enter, Left, Right, Esc); disabled items are dimmed and skipped.
+- Data model of the choices (import yes or no, browser, data types, engine,
+  language) with the rules for Next and Back. Choosing "Start fresh" skips
+  the import steps. Passwords are shown but disabled until the security
+  review.
+- Language list with 13 languages in their own language.
+- Screen transitions with a 200 ms cross fade; animations are off when
+  Windows client area animations are off. Dark and light from Windows.
+- UI Automation providers for the items, so screen readers can read and
+  operate the custom drawn UI.
+
+The import is not connected: the summary says so. Nothing is installed. No
+NSIS, workflow or firefox.exe change.
+---
+ browser/installer/sol/README.md             |   5 +-
+ browser/installer/sol/moz.build             |   8 +
+ browser/installer/sol/src/accessibility.cpp | 438 +++++++++++++++
+ browser/installer/sol/src/accessibility.h   |  42 ++
+ browser/installer/sol/src/importer.cpp      |  19 +
+ browser/installer/sol/src/importer.h        |  57 ++
+ browser/installer/sol/src/main.cpp          | 560 ++++++++++++++------
+ browser/installer/sol/src/model.cpp         |  84 +++
+ browser/installer/sol/src/model.h           |  45 ++
+ browser/installer/sol/src/phase.h           |  44 +-
+ browser/installer/sol/src/ui.cpp            | 276 ++++++++++
+ browser/installer/sol/src/ui.h              |  57 ++
+ 12 files changed, 1445 insertions(+), 190 deletions(-)
+ create mode 100644 browser/installer/sol/src/accessibility.cpp
+ create mode 100644 browser/installer/sol/src/accessibility.h
+ create mode 100644 browser/installer/sol/src/importer.cpp
+ create mode 100644 browser/installer/sol/src/importer.h
+ create mode 100644 browser/installer/sol/src/model.cpp
+ create mode 100644 browser/installer/sol/src/model.h
+ create mode 100644 browser/installer/sol/src/ui.cpp
+ create mode 100644 browser/installer/sol/src/ui.h
+
+diff --git a/browser/installer/sol/README.md b/browser/installer/sol/README.md
+index 35402887..75a07099 100644
+--- a/browser/installer/sol/README.md
++++ b/browser/installer/sol/README.md
+@@ -4,9 +4,8 @@ A standalone Windows installer program with its own UI. It does not use the
+ Firefox installer UI (`browser/installer/windows/nsis` is not touched) and has
+ no Firefox or Mozilla branding.
+ 
+-Status (patch 0018): window, starry background, Welcome screen, navigation
+-between the eight phases. Phases after Welcome are empty screens. Nothing is
+-installed yet.
++Status: window, starry background and the screens of all phases (UI only).
++The import is not connected yet and nothing is installed.
+ 
+ Phases: Welcome, Import data, Select browser, Select data types, Select
+ engine, Select language, Install, First run.
+diff --git a/browser/installer/sol/moz.build b/browser/installer/sol/moz.build
+index 31aa4087..8efd132a 100644
+--- a/browser/installer/sol/moz.build
++++ b/browser/installer/sol/moz.build
+@@ -11,20 +11,28 @@
+ Program("sol-installer")
+ 
+ SOURCES += [
++    "src/accessibility.cpp",
+     "src/graphics.cpp",
++    "src/importer.cpp",
+     "src/main.cpp",
++    "src/model.cpp",
+     "src/starfield.cpp",
+     "src/theme.cpp",
++    "src/ui.cpp",
+ ]
+ 
+ RCFILE = "sol-installer.rc"
+ 
+ OS_LIBS += [
++    "advapi32",
+     "d2d1",
+     "d3d11",
+     "dwmapi",
+     "dwrite",
+     "dxgi",
++    "ole32",
++    "oleaut32",
++    "shell32",
+     "shlwapi",
+     "user32",
+ ]
+diff --git a/browser/installer/sol/src/accessibility.cpp b/browser/installer/sol/src/accessibility.cpp
+new file mode 100644
+index 00000000..244a2c78
+--- /dev/null
++++ b/browser/installer/sol/src/accessibility.cpp
+@@ -0,0 +1,438 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#include "accessibility.h"
++
++#include <oleauto.h>
++#include <uiautomation.h>
++
++#include <atomic>
++
++namespace accessibility {
++namespace {
++
++AccessibilityHost* gHost = nullptr;
++
++// UIAutomationCore.dll is loaded at run time so the installer starts even if
++// it is missing.
++struct UiaApi {
++  HMODULE module = nullptr;
++  LRESULT(WINAPI* ReturnRawElementProvider)(HWND, WPARAM, LPARAM,
++                                             IRawElementProviderSimple*) = nullptr;
++  HRESULT(WINAPI* HostProviderFromHwnd)(HWND, IRawElementProviderSimple**) = nullptr;
++  HRESULT(WINAPI* RaiseStructureChangedEvent)(IRawElementProviderSimple*,
++                                               StructureChangeType, int*, int) = nullptr;
++  HRESULT(WINAPI* RaiseAutomationEvent)(IRawElementProviderSimple*, EVENTID) = nullptr;
++  bool Load() {
++    if (module) return ReturnRawElementProvider != nullptr;
++    module = LoadLibraryW(L"UIAutomationCore.dll");
++    if (!module) return false;
++    ReturnRawElementProvider = reinterpret_cast<decltype(ReturnRawElementProvider)>(reinterpret_cast<void*>(
++        GetProcAddress(module, "UiaReturnRawElementProvider")));
++    HostProviderFromHwnd = reinterpret_cast<decltype(HostProviderFromHwnd)>(reinterpret_cast<void*>(
++        GetProcAddress(module, "UiaHostProviderFromHwnd")));
++    RaiseStructureChangedEvent = reinterpret_cast<decltype(RaiseStructureChangedEvent)>(reinterpret_cast<void*>(
++        GetProcAddress(module, "UiaRaiseStructureChangedEvent")));
++    RaiseAutomationEvent = reinterpret_cast<decltype(RaiseAutomationEvent)>(reinterpret_cast<void*>(
++        GetProcAddress(module, "UiaRaiseAutomationEvent")));
++    return ReturnRawElementProvider && HostProviderFromHwnd;
++  }
++};
++UiaApi gUia;
++
++constexpr int kUiaAppendRuntimeId = 3;
++
++CONTROLTYPEID ControlTypeOf(const Item& aItem) {
++  switch (aItem.kind) {
++    case ItemKind::Radio: return UIA_RadioButtonControlTypeId;
++    case ItemKind::Check: return UIA_CheckBoxControlTypeId;
++    case ItemKind::Info: return UIA_TextControlTypeId;
++    default: return UIA_ButtonControlTypeId;
++  }
++}
++
++std::wstring NameOf(const Item& aItem) {
++  if (!aItem.detail.empty()) return aItem.text + L", " + aItem.detail;
++  return aItem.text;
++}
++
++bool FindItem(int aId, Item& aOut, size_t* aIndex = nullptr) {
++  if (!gHost) return false;
++  std::vector<Item> items = gHost->SnapshotItems();
++  for (size_t i = 0; i < items.size(); ++i) {
++    if (items[i].id == aId) {
++      aOut = items[i];
++      if (aIndex) *aIndex = i;
++      return true;
++    }
++  }
++  return false;
++}
++
++class RootProvider;
++RootProvider* gRoot = nullptr;
++
++// A reference counted COM base for our providers.
++template <class T>
++class ComBase {
++ public:
++  ULONG AddRefImpl() { return ++mRefs; }
++  ULONG ReleaseImpl() {
++    ULONG r = --mRefs;
++    if (r == 0) delete static_cast<T*>(this);
++    return r;
++  }
++
++ protected:
++  std::atomic<ULONG> mRefs{1};
++};
++
++// One item (button, radio button, check box, text) of the current screen.
++class ItemProvider final : public ComBase<ItemProvider>,
++                           public IRawElementProviderSimple,
++                           public IRawElementProviderFragment,
++                           public IInvokeProvider,
++                           public IToggleProvider,
++                           public ISelectionItemProvider {
++ public:
++  explicit ItemProvider(int aId) : mId(aId) {}
++
++  // IUnknown
++  STDMETHODIMP QueryInterface(REFIID aIid, void** aOut) override {
++    *aOut = nullptr;
++    if (aIid == __uuidof(IUnknown) || aIid == __uuidof(IRawElementProviderSimple)) {
++      *aOut = static_cast<IRawElementProviderSimple*>(this);
++    } else if (aIid == __uuidof(IRawElementProviderFragment)) {
++      *aOut = static_cast<IRawElementProviderFragment*>(this);
++    } else if (aIid == __uuidof(IInvokeProvider)) {
++      *aOut = static_cast<IInvokeProvider*>(this);
++    } else if (aIid == __uuidof(IToggleProvider)) {
++      *aOut = static_cast<IToggleProvider*>(this);
++    } else if (aIid == __uuidof(ISelectionItemProvider)) {
++      *aOut = static_cast<ISelectionItemProvider*>(this);
++    } else {
++      return E_NOINTERFACE;
++    }
++    AddRef();
++    return S_OK;
++  }
++  STDMETHODIMP_(ULONG) AddRef() override { return AddRefImpl(); }
++  STDMETHODIMP_(ULONG) Release() override { return ReleaseImpl(); }
++
++  // IRawElementProviderSimple
++  STDMETHODIMP get_ProviderOptions(ProviderOptions* aOut) override {
++    *aOut = ProviderOptions_ServerSideProvider;
++    return S_OK;
++  }
++  STDMETHODIMP GetPatternProvider(PATTERNID aPattern, IUnknown** aOut) override {
++    *aOut = nullptr;
++    Item item;
++    if (!FindItem(mId, item)) return UIA_E_ELEMENTNOTAVAILABLE;
++    bool ok = false;
++    if (aPattern == UIA_InvokePatternId)
++      ok = item.kind == ItemKind::Nav || item.kind == ItemKind::Action;
++    else if (aPattern == UIA_TogglePatternId)
++      ok = item.kind == ItemKind::Check;
++    else if (aPattern == UIA_SelectionItemPatternId)
++      ok = item.kind == ItemKind::Radio;
++    if (ok) {
++      QueryInterface(aPattern == UIA_InvokePatternId ? __uuidof(IInvokeProvider)
++                     : aPattern == UIA_TogglePatternId ? __uuidof(IToggleProvider)
++                                                       : __uuidof(ISelectionItemProvider),
++                     reinterpret_cast<void**>(aOut));
++    }
++    return S_OK;
++  }
++  STDMETHODIMP GetPropertyValue(PROPERTYID aProp, VARIANT* aOut) override {
++    VariantInit(aOut);
++    Item item;
++    if (!FindItem(mId, item)) return UIA_E_ELEMENTNOTAVAILABLE;
++    switch (aProp) {
++      case UIA_ControlTypePropertyId:
++        aOut->vt = VT_I4;
++        aOut->lVal = ControlTypeOf(item);
++        break;
++      case UIA_NamePropertyId:
++        aOut->vt = VT_BSTR;
++        aOut->bstrVal = SysAllocString(NameOf(item).c_str());
++        break;
++      case UIA_AutomationIdPropertyId:
++        aOut->vt = VT_BSTR;
++        aOut->bstrVal = SysAllocString((L"sol-item-" + std::to_wstring(mId)).c_str());
++        break;
++      case UIA_IsEnabledPropertyId:
++        aOut->vt = VT_BOOL;
++        aOut->boolVal = item.enabled ? VARIANT_TRUE : VARIANT_FALSE;
++        break;
++      case UIA_IsKeyboardFocusablePropertyId:
++        aOut->vt = VT_BOOL;
++        aOut->boolVal = (item.enabled && item.kind != ItemKind::Info) ? VARIANT_TRUE
++                                                                      : VARIANT_FALSE;
++        break;
++      case UIA_HasKeyboardFocusPropertyId:
++        aOut->vt = VT_BOOL;
++        aOut->boolVal = (gHost && gHost->FocusedId() == mId) ? VARIANT_TRUE : VARIANT_FALSE;
++        break;
++      case UIA_IsControlElementPropertyId:
++      case UIA_IsContentElementPropertyId:
++        aOut->vt = VT_BOOL;
++        aOut->boolVal = VARIANT_TRUE;
++        break;
++      default:
++        break;
++    }
++    return S_OK;
++  }
++  STDMETHODIMP get_HostRawElementProvider(IRawElementProviderSimple** aOut) override {
++    *aOut = nullptr;
++    return S_OK;
++  }
++
++  // IRawElementProviderFragment
++  STDMETHODIMP Navigate(NavigateDirection aDirection,
++                        IRawElementProviderFragment** aOut) override;
++  STDMETHODIMP GetRuntimeId(SAFEARRAY** aOut) override {
++    SAFEARRAY* sa = SafeArrayCreateVector(VT_I4, 0, 2);
++    if (!sa) return E_OUTOFMEMORY;
++    LONG idx = 0;
++    int v = kUiaAppendRuntimeId;
++    SafeArrayPutElement(sa, &idx, &v);
++    idx = 1;
++    v = mId;
++    SafeArrayPutElement(sa, &idx, &v);
++    *aOut = sa;
++    return S_OK;
++  }
++  STDMETHODIMP get_BoundingRectangle(UiaRect* aOut) override {
++    Item item;
++    if (!FindItem(mId, item) || !gHost) return UIA_E_ELEMENTNOTAVAILABLE;
++    RECT r = gHost->ItemScreenRect(item);
++    aOut->left = r.left;
++    aOut->top = r.top;
++    aOut->width = r.right - r.left;
++    aOut->height = r.bottom - r.top;
++    return S_OK;
++  }
++  STDMETHODIMP GetEmbeddedFragmentRoots(SAFEARRAY** aOut) override {
++    *aOut = nullptr;
++    return S_OK;
++  }
++  STDMETHODIMP SetFocus() override { return S_OK; }
++  STDMETHODIMP get_FragmentRoot(IRawElementProviderFragmentRoot** aOut) override;
++
++  // IInvokeProvider
++  STDMETHODIMP Invoke() override {
++    Item item;
++    if (!FindItem(mId, item) || !item.enabled) return UIA_E_ELEMENTNOTENABLED;
++    gHost->RequestActivate(mId);
++    return S_OK;
++  }
++  // IToggleProvider
++  STDMETHODIMP Toggle() override { return Invoke(); }
++  STDMETHODIMP get_ToggleState(ToggleState* aOut) override {
++    Item item;
++    if (!FindItem(mId, item)) return UIA_E_ELEMENTNOTAVAILABLE;
++    *aOut = item.checked ? ToggleState_On : ToggleState_Off;
++    return S_OK;
++  }
++  // ISelectionItemProvider
++  STDMETHODIMP Select() override { return Invoke(); }
++  STDMETHODIMP AddToSelection() override { return Invoke(); }
++  STDMETHODIMP RemoveFromSelection() override { return S_OK; }
++  STDMETHODIMP get_IsSelected(BOOL* aOut) override {
++    Item item;
++    if (!FindItem(mId, item)) return UIA_E_ELEMENTNOTAVAILABLE;
++    *aOut = item.checked ? TRUE : FALSE;
++    return S_OK;
++  }
++  STDMETHODIMP get_SelectionContainer(IRawElementProviderSimple** aOut) override {
++    *aOut = nullptr;
++    return S_OK;
++  }
++
++ private:
++  int mId;
++};
++
++// The window: parent of all items.
++class RootProvider final : public ComBase<RootProvider>,
++                           public IRawElementProviderSimple,
++                           public IRawElementProviderFragment,
++                           public IRawElementProviderFragmentRoot {
++ public:
++  STDMETHODIMP QueryInterface(REFIID aIid, void** aOut) override {
++    *aOut = nullptr;
++    if (aIid == __uuidof(IUnknown) || aIid == __uuidof(IRawElementProviderSimple)) {
++      *aOut = static_cast<IRawElementProviderSimple*>(this);
++    } else if (aIid == __uuidof(IRawElementProviderFragment)) {
++      *aOut = static_cast<IRawElementProviderFragment*>(this);
++    } else if (aIid == __uuidof(IRawElementProviderFragmentRoot)) {
++      *aOut = static_cast<IRawElementProviderFragmentRoot*>(this);
++    } else {
++      return E_NOINTERFACE;
++    }
++    AddRef();
++    return S_OK;
++  }
++  STDMETHODIMP_(ULONG) AddRef() override { return AddRefImpl(); }
++  STDMETHODIMP_(ULONG) Release() override { return ReleaseImpl(); }
++
++  STDMETHODIMP get_ProviderOptions(ProviderOptions* aOut) override {
++    *aOut = ProviderOptions_ServerSideProvider;
++    return S_OK;
++  }
++  STDMETHODIMP GetPatternProvider(PATTERNID, IUnknown** aOut) override {
++    *aOut = nullptr;
++    return S_OK;
++  }
++  STDMETHODIMP GetPropertyValue(PROPERTYID aProp, VARIANT* aOut) override {
++    VariantInit(aOut);
++    if (aProp == UIA_NamePropertyId) {
++      aOut->vt = VT_BSTR;
++      aOut->bstrVal = SysAllocString(L"Sol Setup");
++    }
++    return S_OK;
++  }
++  STDMETHODIMP get_HostRawElementProvider(IRawElementProviderSimple** aOut) override {
++    *aOut = nullptr;
++    if (!gHost || !gUia.HostProviderFromHwnd) return S_OK;
++    return gUia.HostProviderFromHwnd(gHost->Window(), aOut);
++  }
++
++  STDMETHODIMP Navigate(NavigateDirection aDirection,
++                        IRawElementProviderFragment** aOut) override {
++    *aOut = nullptr;
++    if (!gHost) return S_OK;
++    std::vector<Item> items = gHost->SnapshotItems();
++    if (items.empty()) return S_OK;
++    if (aDirection == NavigateDirection_FirstChild) {
++      *aOut = new ItemProvider(items.front().id);
++    } else if (aDirection == NavigateDirection_LastChild) {
++      *aOut = new ItemProvider(items.back().id);
++    }
++    return S_OK;
++  }
++  STDMETHODIMP GetRuntimeId(SAFEARRAY** aOut) override {
++    *aOut = nullptr;  // supplied by the window host
++    return S_OK;
++  }
++  STDMETHODIMP get_BoundingRectangle(UiaRect* aOut) override {
++    *aOut = {};
++    if (!gHost) return S_OK;
++    RECT r;
++    GetWindowRect(gHost->Window(), &r);
++    aOut->left = r.left;
++    aOut->top = r.top;
++    aOut->width = r.right - r.left;
++    aOut->height = r.bottom - r.top;
++    return S_OK;
++  }
++  STDMETHODIMP GetEmbeddedFragmentRoots(SAFEARRAY** aOut) override {
++    *aOut = nullptr;
++    return S_OK;
++  }
++  STDMETHODIMP SetFocus() override { return S_OK; }
++  STDMETHODIMP get_FragmentRoot(IRawElementProviderFragmentRoot** aOut) override {
++    *aOut = this;
++    AddRef();
++    return S_OK;
++  }
++
++  STDMETHODIMP ElementProviderFromPoint(double aX, double aY,
++                                        IRawElementProviderFragment** aOut) override {
++    *aOut = nullptr;
++    if (!gHost) return S_OK;
++    for (const Item& item : gHost->SnapshotItems()) {
++      RECT r = gHost->ItemScreenRect(item);
++      if (aX >= r.left && aX < r.right && aY >= r.top && aY < r.bottom) {
++        *aOut = new ItemProvider(item.id);
++        break;
++      }
++    }
++    return S_OK;
++  }
++  STDMETHODIMP GetFocus(IRawElementProviderFragment** aOut) override {
++    *aOut = nullptr;
++    if (gHost && gHost->FocusedId() != 0) {
++      *aOut = new ItemProvider(gHost->FocusedId());
++    }
++    return S_OK;
++  }
++};
++
++HRESULT ItemProvider::Navigate(NavigateDirection aDirection,
++                               IRawElementProviderFragment** aOut) {
++  *aOut = nullptr;
++  if (!gHost) return S_OK;
++  if (aDirection == NavigateDirection_Parent) {
++    if (gRoot) {
++      *aOut = static_cast<IRawElementProviderFragment*>(gRoot);
++      gRoot->AddRef();
++    }
++    return S_OK;
++  }
++  std::vector<Item> items = gHost->SnapshotItems();
++  size_t index = items.size();
++  for (size_t i = 0; i < items.size(); ++i) {
++    if (items[i].id == mId) index = i;
++  }
++  if (index == items.size()) return UIA_E_ELEMENTNOTAVAILABLE;
++  if (aDirection == NavigateDirection_NextSibling && index + 1 < items.size()) {
++    *aOut = new ItemProvider(items[index + 1].id);
++  } else if (aDirection == NavigateDirection_PreviousSibling && index > 0) {
++    *aOut = new ItemProvider(items[index - 1].id);
++  }
++  return S_OK;
++}
++
++HRESULT ItemProvider::get_FragmentRoot(IRawElementProviderFragmentRoot** aOut) {
++  *aOut = nullptr;
++  if (gRoot) {
++    *aOut = static_cast<IRawElementProviderFragmentRoot*>(gRoot);
++    gRoot->AddRef();
++  }
++  return S_OK;
++}
++
++}  // namespace
++
++void Init(AccessibilityHost* aHost) {
++  gHost = aHost;
++  if (gUia.Load() && !gRoot) {
++    gRoot = new RootProvider();
++  }
++}
++
++void Shutdown() {
++  gHost = nullptr;
++  if (gRoot) {
++    gRoot->Release();
++    gRoot = nullptr;
++  }
++}
++
++LRESULT HandleGetObject(HWND aWindow, WPARAM aW, LPARAM aL) {
++  if (!gRoot || !gUia.ReturnRawElementProvider ||
++      static_cast<LONG>(aL) != static_cast<LONG>(UiaRootObjectId)) {
++    return 0;
++  }
++  return gUia.ReturnRawElementProvider(aWindow, aW, aL,
++                                       static_cast<IRawElementProviderSimple*>(gRoot));
++}
++
++void NotifyStructureChanged() {
++  if (!gRoot || !gUia.RaiseStructureChangedEvent) return;
++  gUia.RaiseStructureChangedEvent(static_cast<IRawElementProviderSimple*>(gRoot),
++                                  StructureChangeType_ChildrenInvalidated, nullptr, 0);
++}
++
++void NotifyFocusChanged(int aId) {
++  if (!gUia.RaiseAutomationEvent || aId == 0) return;
++  ItemProvider* p = new ItemProvider(aId);
++  gUia.RaiseAutomationEvent(static_cast<IRawElementProviderSimple*>(p),
++                            UIA_AutomationFocusChangedEventId);
++  p->Release();
++}
++
++}  // namespace accessibility
+diff --git a/browser/installer/sol/src/accessibility.h b/browser/installer/sol/src/accessibility.h
+new file mode 100644
+index 00000000..55de2715
+--- /dev/null
++++ b/browser/installer/sol/src/accessibility.h
+@@ -0,0 +1,42 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef SOL_INSTALLER_ACCESSIBILITY_H_
++#define SOL_INSTALLER_ACCESSIBILITY_H_
++
++#include <windows.h>
++
++#include <vector>
++
++#include "ui.h"
++
++// The installer draws its own UI, so screen readers get UI Automation
++// providers for the items of the current screen (buttons, radio buttons,
++// check boxes). The providers are called from UI Automation threads, so the
++// host must return copies and must not touch UI state directly.
++class AccessibilityHost {
++ public:
++  virtual ~AccessibilityHost() = default;
++  virtual HWND Window() const = 0;
++  // Thread safe snapshot of the items on screen (content and navigation).
++  virtual std::vector<Item> SnapshotItems() const = 0;
++  virtual RECT ItemScreenRect(const Item& aItem) const = 0;
++  virtual int FocusedId() const = 0;
++  // Asks the UI thread to activate an item (posts a message).
++  virtual void RequestActivate(int aId) = 0;
++};
++
++namespace accessibility {
++
++void Init(AccessibilityHost* aHost);
++void Shutdown();
++// Answer for WM_GETOBJECT with UiaRootObjectId; returns 0 when not handled.
++LRESULT HandleGetObject(HWND aWindow, WPARAM aW, LPARAM aL);
++// The items of the screen changed (new phase, state change).
++void NotifyStructureChanged();
++void NotifyFocusChanged(int aId);
++
++}  // namespace accessibility
++
++#endif  // SOL_INSTALLER_ACCESSIBILITY_H_
+diff --git a/browser/installer/sol/src/importer.cpp b/browser/installer/sol/src/importer.cpp
+new file mode 100644
+index 00000000..f71620eb
+--- /dev/null
++++ b/browser/installer/sol/src/importer.cpp
+@@ -0,0 +1,19 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#include "importer.h"
++
++#include <cwchar>
++
++std::wstring FormatBytes(unsigned long long aBytes) {
++  wchar_t buf[32];
++  if (aBytes < 1024) {
++    swprintf(buf, 32, L"%llu B", aBytes);
++  } else if (aBytes < 1024ull * 1024) {
++    swprintf(buf, 32, L"%llu KB", aBytes / 1024);
++  } else {
++    swprintf(buf, 32, L"%.1f MB", double(aBytes) / (1024.0 * 1024.0));
++  }
++  return buf;
++}
+diff --git a/browser/installer/sol/src/importer.h b/browser/installer/sol/src/importer.h
+new file mode 100644
+index 00000000..1853f816
+--- /dev/null
++++ b/browser/installer/sol/src/importer.h
+@@ -0,0 +1,57 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef SOL_INSTALLER_IMPORTER_H_
++#define SOL_INSTALLER_IMPORTER_H_
++
++#include <windows.h>
++
++#include <memory>
++#include <string>
++#include <vector>
++
++// Types of the import wizard. The import itself is added by a later patch.
++
++enum class BrowserId { Chrome, Edge, Zen, Opera, Firefox, Count };
++
++enum DataType : unsigned {
++  kBookmarks = 1u << 0,
++  kHistory = 1u << 1,
++  kPasswords = 1u << 2,
++  kCookies = 1u << 3,
++  kOpenTabs = 1u << 4,
++  kExtensions = 1u << 5,
++  kSettings = 1u << 6,
++};
++constexpr int kDataTypeCount = 7;
++
++struct BrowserInfo {
++  BrowserId id;
++  const wchar_t* name;
++  bool installed = false;      // a profile folder was found
++  std::wstring profilePath;    // profile folder of the default profile
++  std::wstring userDataRoot;   // Chromium: the "User Data" folder
++};
++
++enum class ImportStatus { Skipped, Copied, NotFound, Failed, NotAvailable };
++
++struct ImportItemResult {
++  DataType type;
++  ImportStatus status = ImportStatus::Skipped;
++  int files = 0;
++  unsigned long long bytes = 0;
++};
++
++struct ImportResult {
++  bool ok = false;
++  std::wstring browser;
++  std::wstring stagingDir;
++  std::vector<ImportItemResult> items;
++  std::wstring error;
++};
++
++// Pure helpers (also used by the UI).
++std::wstring FormatBytes(unsigned long long aBytes);
++
++#endif  // SOL_INSTALLER_IMPORTER_H_
+diff --git a/browser/installer/sol/src/main.cpp b/browser/installer/sol/src/main.cpp
+index ff00ad74..d77b46dd 100644
+--- a/browser/installer/sol/src/main.cpp
++++ b/browser/installer/sol/src/main.cpp
+@@ -2,48 +2,66 @@
+ // License, v. 2.0. If a copy of the MPL was not distributed with this
+ // file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ 
+-// Sol installer foundation: window, starry background, Welcome screen and the
+-// navigation between the eight phases. The phases after Welcome are empty
+-// screens for now. Nothing is installed by this program yet.
++// Sol installer: window, starry background and the screens of the nine
++// phases (Welcome, Import data, Select browser, Select data types, Import
++// summary, Select engine, Select language, Install, First run). The screens
++// are UI only: the import is not connected yet and the Install phase is a
++// preview. Nothing is installed.
+ 
+ #include <windows.h>
+ #include <windowsx.h>
+ #include <dwmapi.h>
+ 
++#include <atomic>
+ #include <cmath>
++#include <mutex>
+ #include <vector>
+ 
++#include "accessibility.h"
+ #include "graphics.h"
++#include "importer.h"
++#include "model.h"
+ #include "phase.h"
+ #include "resource.h"
+ #include "starfield.h"
+ #include "theme.h"
++#include "ui.h"
+ 
+ namespace {
+ 
+ constexpr wchar_t kClassName[] = L"SolInstallerWindow";
+ constexpr wchar_t kTitle[] = L"Sol Setup";
+-constexpr float kWidthDip = 960.0f;
+-constexpr float kHeightDip = 640.0f;
+ constexpr float kDragHeightDip = 56.0f;
+-
+-enum ButtonId { kNone = 0, kNext = 1, kBack = 2, kClose = 3 };
+-
+-struct Button {
+-  ButtonId id;
+-  D2D1_POINT_2F center;
+-  float radius;
+-};
++constexpr UINT kMsgActivate = WM_APP + 2;
+ 
+ // DWMWA_WINDOW_CORNER_PREFERENCE and DWMWCP_ROUND (Windows 11, ignored before).
+ constexpr DWORD kCornerPreference = 33;
+ constexpr int kCornerRound = 2;
+ 
+-class App {
++class App final : public AccessibilityHost {
+  public:
+   bool Create(HINSTANCE aInstance);
+   void Run();
+ 
++  // AccessibilityHost
++  HWND Window() const override { return mWindow; }
++  std::vector<Item> SnapshotItems() const override {
++    std::lock_guard<std::mutex> lock(mItemsMutex);
++    return mItems;
++  }
++  RECT ItemScreenRect(const Item& aItem) const override {
++    float scale = mDpiShared.load() / 96.0f;
++    POINT tl = {LONG(aItem.rect.left * scale), LONG(aItem.rect.top * scale)};
++    POINT br = {LONG(aItem.rect.right * scale), LONG(aItem.rect.bottom * scale)};
++    ClientToScreen(mWindow, &tl);
++    ClientToScreen(mWindow, &br);
++    return {tl.x, tl.y, br.x, br.y};
++  }
++  int FocusedId() const override { return mFocusShared.load(); }
++  void RequestActivate(int aId) override {
++    PostMessageW(mWindow, kMsgActivate, WPARAM(aId), 0);
++  }
++
+  private:
+   static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+   LRESULT OnMessage(HWND, UINT, WPARAM, LPARAM);
+@@ -54,34 +72,54 @@ class App {
+   void UpdateAnimationSetting();
+   void Tick();
+   void Render();
+-
+-  std::vector<Button> Buttons() const;
+-  ButtonId HitTest(float aXDip, float aYDip) const;
+-  void Activate(ButtonId aId);
++  void Invalidate() { InvalidateRect(mWindow, nullptr, FALSE); }
++
++  void Rebuild();
++  void GoToPhase(Phase aPhase);
++  void StartImport();
++  void ActivateId(int aId);
++  void SetFocus(int aId);
++  std::vector<int> FocusOrder() const;
++  const Item* FindItem(int aId) const;
++  int HitTest(float aX, float aY) const;
+   float ToDip(int aPx) const { return aPx * 96.0f / mDpi; }
+ 
+-  void DrawBackground(ID2D1DeviceContext* aCtx, D2D1_SIZE_F aSize);
+-  void DrawContent(ID2D1DeviceContext* aCtx, D2D1_SIZE_F aSize, Phase aPhase);
+-  void DrawButton(ID2D1DeviceContext* aCtx, const Button& aButton);
+-  void DrawCentered(ID2D1DeviceContext* aCtx, const wchar_t* aText,
+-                    IDWriteTextFormat* aFormat, float aY, float aHeight,
+-                    D2D1_SIZE_F aSize, const D2D1_COLOR_F& aColor);
++  void DrawBackground(ID2D1DeviceContext* aCtx);
++  void DrawScreen(ID2D1DeviceContext* aCtx, const Screen& aScreen, Phase aPhase);
++  void DrawItem(ID2D1DeviceContext* aCtx, const Item& aItem);
++  void DrawNav(ID2D1DeviceContext* aCtx, const Item& aItem);
++  void DrawProgress(ID2D1DeviceContext* aCtx, Phase aPhase);
++  void DrawText(ID2D1DeviceContext* aCtx, const std::wstring& aText,
++                IDWriteTextFormat* aFormat, const D2D1_RECT_F& aRect,
++                const D2D1_COLOR_F& aColor);
++  void FocusRing(ID2D1DeviceContext* aCtx, const D2D1_RECT_F& aRect, bool aCircle);
+ 
+   HWND mWindow = nullptr;
+   float mDpi = 96.0f;
++  std::atomic<float> mDpiShared{96.0f};
+   Graphics mGraphics;
+   Theme mTheme = Theme::Make(true);
+   Navigator mNav;
+   Starfield mStars;
++  Model mModel;
+   bool mReducedMotion = false;
++  float mTime = 0.0f;
++
++  Screen mScreen;      // the screen of the current phase
++  Screen mFromScreen;  // the screen that fades out during a transition
++  Phase mFromPhase = Phase::Welcome;
++  std::vector<Item> mItems;  // content + navigation items of mScreen
++  mutable std::mutex mItemsMutex;
+ 
+   SvgImage mBackground, mLogo, mArrowRight, mArrowLeft, mClose;
+   ComPtr<ID2D1SolidColorBrush> mBrush;
+   ComPtr<IDWriteTextFormat> mTaglineFormat, mTitleFormat, mSmallFormat;
++  ComPtr<IDWriteTextFormat> mItemFormat, mDetailFormat;
+ 
+-  ButtonId mHover = kNone;
+-  ButtonId mPressed = kNone;
+-  ButtonId mFocus = kNone;
++  int mHover = 0;
++  int mPressed = 0;
++  int mFocus = 0;
++  std::atomic<int> mFocusShared{0};
+   bool mFocusVisible = false;
+   bool mTrackingMouse = false;
+   LARGE_INTEGER mLastTick = {};
+@@ -101,8 +139,8 @@ bool App::Create(HINSTANCE aInstance) {
+   if (!RegisterClassExW(&wc)) return false;
+ 
+   UINT dpi = GetDpiForSystem();
+-  int w = int(kWidthDip * dpi / 96.0f);
+-  int h = int(kHeightDip * dpi / 96.0f);
++  int w = int(kCanvasWidth * dpi / 96.0f);
++  int h = int(kCanvasHeight * dpi / 96.0f);
+   RECT work;
+   SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+   int x = work.left + ((work.right - work.left) - w) / 2;
+@@ -117,6 +155,7 @@ bool App::Create(HINSTANCE aInstance) {
+   DwmSetWindowAttribute(mWindow, kCornerPreference, &corner, sizeof(corner));
+ 
+   mDpi = float(GetDpiForWindow(mWindow));
++  mDpiShared = mDpi;
+   mGraphics.SetDpi(mDpi);
+   QueryPerformanceFrequency(&mFrequency);
+   QueryPerformanceCounter(&mLastTick);
+@@ -126,6 +165,18 @@ bool App::Create(HINSTANCE aInstance) {
+   CreateDeviceResources();
+   LoadAssets();
+ 
++  // Placeholder list until browser detection exists: all browsers selectable.
++  for (int i = 0; i < int(BrowserId::Count); ++i) {
++    static const wchar_t* const kNames[] = {L"Chrome", L"Edge", L"Zen", L"Opera", L"Firefox"};
++    BrowserInfo b;
++    b.id = static_cast<BrowserId>(i);
++    b.name = kNames[i];
++    b.installed = true;
++    mModel.browsers.push_back(b);
++  }
++  accessibility::Init(this);
++  Rebuild();
++
+   ShowWindow(mWindow, SW_SHOW);
+   if (!mReducedMotion) {
+     SetTimer(mWindow, 1, 16, nullptr);
+@@ -139,6 +190,7 @@ void App::Run() {
+     TranslateMessage(&msg);
+     DispatchMessageW(&msg);
+   }
++  accessibility::Shutdown();
+ }
+ 
+ LRESULT CALLBACK App::WndProc(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
+@@ -157,6 +209,11 @@ LRESULT CALLBACK App::WndProc(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
+ 
+ LRESULT App::OnMessage(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
+   switch (aMsg) {
++    case WM_GETOBJECT: {
++      LRESULT r = accessibility::HandleGetObject(aWnd, aW, aL);
++      if (r) return r;
++      break;
++    }
+     case WM_PAINT:
+       Render();
+       ValidateRect(aWnd, nullptr);
+@@ -168,6 +225,7 @@ LRESULT App::OnMessage(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
+       return 0;
+     case WM_DPICHANGED: {
+       mDpi = float(HIWORD(aW));
++      mDpiShared = mDpi;
+       mGraphics.SetDpi(mDpi);
+       auto* r = reinterpret_cast<RECT*>(aL);
+       SetWindowPos(aWnd, nullptr, r->left, r->top, r->right - r->left,
+@@ -179,7 +237,7 @@ LRESULT App::OnMessage(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
+       if (aL && lstrcmpW(reinterpret_cast<LPCWSTR>(aL), L"ImmersiveColorSet") == 0) {
+         ReloadTheme();
+         LoadAssets();
+-        InvalidateRect(aWnd, nullptr, FALSE);
++        Invalidate();
+       } else {
+         UpdateAnimationSetting();
+       }
+@@ -187,20 +245,23 @@ LRESULT App::OnMessage(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
+     case WM_TIMER:
+       Tick();
+       return 0;
++    case kMsgActivate:
++      ActivateId(int(aW));
++      return 0;
+     case WM_NCHITTEST: {
+       POINT pt = {GET_X_LPARAM(aL), GET_Y_LPARAM(aL)};
+       ScreenToClient(aWnd, &pt);
+       float x = ToDip(pt.x), y = ToDip(pt.y);
+-      if (y >= 0 && y < kDragHeightDip && HitTest(x, y) == kNone) {
++      if (y >= 0 && y < kDragHeightDip && HitTest(x, y) == 0) {
+         return HTCAPTION;
+       }
+       return HTCLIENT;
+     }
+     case WM_MOUSEMOVE: {
+-      ButtonId hit = HitTest(ToDip(GET_X_LPARAM(aL)), ToDip(GET_Y_LPARAM(aL)));
++      int hit = HitTest(ToDip(GET_X_LPARAM(aL)), ToDip(GET_Y_LPARAM(aL)));
+       if (hit != mHover) {
+         mHover = hit;
+-        InvalidateRect(aWnd, nullptr, FALSE);
++        Invalidate();
+       }
+       if (!mTrackingMouse) {
+         TRACKMOUSEEVENT t = {sizeof(t), TME_LEAVE, aWnd, 0};
+@@ -211,64 +272,57 @@ LRESULT App::OnMessage(HWND aWnd, UINT aMsg, WPARAM aW, LPARAM aL) {
+     }
+     case WM_MOUSELEAVE:
+       mTrackingMouse = false;
+-      mHover = kNone;
+-      InvalidateRect(aWnd, nullptr, FALSE);
++      mHover = 0;
++      Invalidate();
+       return 0;
+     case WM_LBUTTONDOWN:
+       mPressed = HitTest(ToDip(GET_X_LPARAM(aL)), ToDip(GET_Y_LPARAM(aL)));
+       mFocusVisible = false;
+-      if (mPressed != kNone) SetCapture(aWnd);
+-      InvalidateRect(aWnd, nullptr, FALSE);
++      if (mPressed) SetCapture(aWnd);
++      Invalidate();
+       return 0;
+     case WM_LBUTTONUP: {
+-      ButtonId hit = HitTest(ToDip(GET_X_LPARAM(aL)), ToDip(GET_Y_LPARAM(aL)));
+-      ButtonId pressed = mPressed;
+-      mPressed = kNone;
++      int hit = HitTest(ToDip(GET_X_LPARAM(aL)), ToDip(GET_Y_LPARAM(aL)));
++      int pressed = mPressed;
++      mPressed = 0;
+       ReleaseCapture();
+-      InvalidateRect(aWnd, nullptr, FALSE);
+-      if (pressed != kNone && pressed == hit) Activate(pressed);
++      Invalidate();
++      if (pressed && pressed == hit) ActivateId(pressed);
+       return 0;
+     }
+     case WM_KEYDOWN: {
+       switch (aW) {
+-        case VK_RIGHT:
+-          Activate(kNext);
+-          break;
++        case VK_RIGHT: ActivateId(kNavNext); break;
+         case VK_LEFT:
+-        case VK_BACK:
+-          Activate(kBack);
+-          break;
+-        case VK_ESCAPE:
+-          Activate(kClose);
+-          break;
++        case VK_BACK: ActivateId(kNavBack); break;
++        case VK_ESCAPE: ActivateId(kNavClose); break;
+         case VK_RETURN:
+         case VK_SPACE:
+-          Activate(mFocus != kNone ? mFocus : kNext);
++          ActivateId(mFocus ? mFocus : kNavNext);
+           break;
+-        case VK_TAB: {
+-          std::vector<Button> buttons = Buttons();
+-          std::vector<ButtonId> order;
+-          for (const Button& b : buttons) order.push_back(b.id);
++        case VK_TAB:
++        case VK_UP:
++        case VK_DOWN: {
++          std::vector<int> order = FocusOrder();
+           if (order.empty()) break;
++          bool back = aW == VK_UP || (aW == VK_TAB && GetKeyState(VK_SHIFT) < 0);
+           size_t i = 0;
+           for (; i < order.size(); ++i) {
+             if (order[i] == mFocus) break;
+           }
+-          bool back = GetKeyState(VK_SHIFT) < 0;
+           if (i == order.size()) {
+             i = back ? order.size() - 1 : 0;
+           } else {
+-            i = back ? (i + order.size() - 1) % order.size()
+-                     : (i + 1) % order.size();
++            i = back ? (i + order.size() - 1) % order.size() : (i + 1) % order.size();
+           }
+-          mFocus = order[i];
+           mFocusVisible = true;
++          SetFocus(order[i]);
+           break;
+         }
+         default:
+           return 0;
+       }
+-      InvalidateRect(aWnd, nullptr, FALSE);
++      Invalidate();
+       return 0;
+     }
+     case WM_DESTROY:
+@@ -301,28 +355,30 @@ void App::CreateDeviceResources() {
+   ctx->CreateSolidColorBrush(mTheme.text, &mBrush);
+ 
+   auto makeFormat = [&](float aSize, DWRITE_FONT_WEIGHT aWeight,
++                        DWRITE_TEXT_ALIGNMENT aAlign,
+                         ComPtr<IDWriteTextFormat>& aOut) {
+     aOut.Reset();
+     if (SUCCEEDED(mGraphics.WriteFactory()->CreateTextFormat(
+             L"Segoe UI", nullptr, aWeight, DWRITE_FONT_STYLE_NORMAL,
+             DWRITE_FONT_STRETCH_NORMAL, aSize, L"en-us", &aOut))) {
+-      aOut->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
++      aOut->SetTextAlignment(aAlign);
+       aOut->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
++      aOut->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+     }
+   };
+-  makeFormat(20.0f, DWRITE_FONT_WEIGHT_NORMAL, mTaglineFormat);
+-  makeFormat(32.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, mTitleFormat);
+-  makeFormat(16.0f, DWRITE_FONT_WEIGHT_NORMAL, mSmallFormat);
++  makeFormat(20.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, mTaglineFormat);
++  makeFormat(32.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, mTitleFormat);
++  makeFormat(16.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, mSmallFormat);
++  makeFormat(16.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, mItemFormat);
++  makeFormat(14.0f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, mDetailFormat);
+ }
+ 
+ void App::LoadAssets() {
+   bool dark = mTheme.dark;
+   mBackground.Load(mGraphics, dark ? IDR_BG_DARK : IDR_BG_LIGHT, 960, 640);
+   mLogo.Load(mGraphics, dark ? IDR_LOGO_DARK : IDR_LOGO_LIGHT, 364, 125);
+-  mArrowRight.Load(mGraphics,
+-                   dark ? IDR_ARROW_RIGHT_DARK : IDR_ARROW_RIGHT_LIGHT, 28, 28);
+-  mArrowLeft.Load(mGraphics, dark ? IDR_ARROW_LEFT_DARK : IDR_ARROW_LEFT_LIGHT,
+-                  28, 28);
++  mArrowRight.Load(mGraphics, dark ? IDR_ARROW_RIGHT_DARK : IDR_ARROW_RIGHT_LIGHT, 28, 28);
++  mArrowLeft.Load(mGraphics, dark ? IDR_ARROW_LEFT_DARK : IDR_ARROW_LEFT_LIGHT, 28, 28);
+   mClose.Load(mGraphics, dark ? IDR_CLOSE_DARK : IDR_CLOSE_LIGHT, 20, 20);
+ }
+ 
+@@ -332,146 +388,334 @@ void App::Tick() {
+   float dt = float(now.QuadPart - mLastTick.QuadPart) / float(mFrequency.QuadPart);
+   mLastTick = now;
+   dt = std::min(dt, 0.1f);
++  mTime += dt;
+   mNav.Update(dt);
+   mStars.Update(dt);
+-  InvalidateRect(mWindow, nullptr, FALSE);
++  Invalidate();
++}
++
++// ---- State ----
++
++void App::Rebuild() {
++  Phase phase = mNav.To();
++  Screen screen = BuildScreen(phase, mModel);
++  std::vector<Item> items = screen.items;
++  for (Item& nav : BuildNavItems(phase, mModel)) items.push_back(nav);
++  mScreen = std::move(screen);
++  {
++    std::lock_guard<std::mutex> lock(mItemsMutex);
++    mItems = std::move(items);
++  }
++  accessibility::NotifyStructureChanged();
++  Invalidate();
+ }
+ 
+-std::vector<Button> App::Buttons() const {
+-  std::vector<Button> out;
+-  D2D1_SIZE_F size = D2D1::SizeF(kWidthDip, kHeightDip);
+-  if (mNav.CanGoBack()) {
+-    out.push_back({kBack, D2D1::Point2F(56.0f, 76.0f), 22.0f});
++void App::GoToPhase(Phase aPhase) {
++  if (aPhase == mNav.To()) return;
++  Phase leaving = mNav.To();
++  // Going back from the import summary throws the import away.
++  if (leaving == Phase::ImportSummary && aPhase < leaving) {
++    mModel.importState = Model::ImportState::Idle;
++    mModel.importResult.reset();
+   }
+-  if (mNav.CanGoNext()) {
+-    out.push_back({kNext, D2D1::Point2F(size.width / 2, 520.0f), 28.0f});
++  mFromScreen = mScreen;
++  mFromPhase = leaving;
++  mNav.GoTo(aPhase);
++  mHover = 0;
++  mPressed = 0;
++  mFocusVisible = false;
++  SetFocus(0);
++  if (aPhase == Phase::ImportSummary && mModel.importState == Model::ImportState::Idle) {
++    StartImport();
+   }
+-  out.push_back({kClose, D2D1::Point2F(size.width - 40.0f, 28.0f), 16.0f});
+-  return out;
++  Rebuild();
+ }
+ 
+-ButtonId App::HitTest(float aX, float aY) const {
+-  for (const Button& b : Buttons()) {
+-    float dx = aX - b.center.x, dy = aY - b.center.y;
+-    if (dx * dx + dy * dy <= b.radius * b.radius) return b.id;
++void App::StartImport() {
++  // UI only: no data is read. The summary tells that the import is not connected.
++  auto result = std::make_shared<ImportResult>();
++  result->error = L"Import is not connected yet.";
++  mModel.importResult = result;
++  mModel.importState = Model::ImportState::Done;
++}
++
++const Item* App::FindItem(int aId) const {
++  for (const Item& item : mItems) {
++    if (item.id == aId) return &item;
++  }
++  return nullptr;
++}
++
++std::vector<int> App::FocusOrder() const {
++  std::vector<int> order;
++  for (const Item& item : mItems) {
++    if (item.enabled && item.kind != ItemKind::Info) order.push_back(item.id);
++  }
++  return order;
++}
++
++void App::SetFocus(int aId) {
++  mFocus = aId;
++  mFocusShared = aId;
++  if (aId) accessibility::NotifyFocusChanged(aId);
++}
++
++int App::HitTest(float aX, float aY) const {
++  for (const Item& item : mItems) {
++    if (!item.enabled || item.kind == ItemKind::Info) continue;
++    const D2D1_RECT_F& r = item.rect;
++    if (item.circle) {
++      float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
++      float rad = (r.right - r.left) / 2;
++      float dx = aX - cx, dy = aY - cy;
++      if (dx * dx + dy * dy <= rad * rad) return item.id;
++    } else if (aX >= r.left && aX < r.right && aY >= r.top && aY < r.bottom) {
++      return item.id;
++    }
+   }
+-  return kNone;
++  return 0;
+ }
+ 
+-void App::Activate(ButtonId aId) {
++void App::ActivateId(int aId) {
++  const Item* item = FindItem(aId);
++  if (!item || !item->enabled) return;
++  Phase phase = mNav.To();
+   switch (aId) {
+-    case kNext:
+-      mNav.Next();
+-      break;
+-    case kBack:
+-      mNav.Back();
+-      break;
+-    case kClose:
++    case kNavNext:
++      GoToPhase(NextPhase(mModel, phase));
++      return;
++    case kNavBack:
++      GoToPhase(PreviousPhase(mModel, phase));
++      return;
++    case kNavClose:
+       DestroyWindow(mWindow);
+       return;
++  }
++  switch (ActivateContent(phase, mModel, aId)) {
++    case Action::Changed:
++      Rebuild();
++      break;
++    case Action::CloseInstaller:
++      DestroyWindow(mWindow);
++      break;
+     default:
+-      return;
++      break;
+   }
+-  mFocus = kNone;
+-  mHover = kNone;
+-  InvalidateRect(mWindow, nullptr, FALSE);
+ }
+ 
+-void App::DrawCentered(ID2D1DeviceContext* aCtx, const wchar_t* aText,
+-                       IDWriteTextFormat* aFormat, float aY, float aHeight,
+-                       D2D1_SIZE_F aSize, const D2D1_COLOR_F& aColor) {
+-  if (!aFormat) return;
++// ---- Drawing ----
++
++void App::DrawText(ID2D1DeviceContext* aCtx, const std::wstring& aText,
++                   IDWriteTextFormat* aFormat, const D2D1_RECT_F& aRect,
++                   const D2D1_COLOR_F& aColor) {
++  if (!aFormat || aText.empty()) return;
+   mBrush->SetColor(aColor);
+-  aCtx->DrawText(aText, UINT32(wcslen(aText)), aFormat,
+-                 D2D1::RectF(0, aY, aSize.width, aY + aHeight), mBrush.Get());
++  aCtx->DrawText(aText.c_str(), UINT32(aText.size()), aFormat, aRect, mBrush.Get());
+ }
+ 
+-void App::DrawBackground(ID2D1DeviceContext* aCtx, D2D1_SIZE_F aSize) {
++void App::DrawBackground(ID2D1DeviceContext* aCtx) {
+   aCtx->Clear(mTheme.background);
+   mBackground.Draw(mGraphics, 0, 0);
+   if (mReducedMotion) return;
+   for (const Star& s : mStars.Stars()) {
+     mBrush->SetColor(mTheme.stars[s.color]);
+     mBrush->SetOpacity(mStars.Opacity(s) * 0.8f);
+-    aCtx->FillEllipse(
+-        D2D1::Ellipse(D2D1::Point2F(s.x * aSize.width, s.y * aSize.height),
+-                      s.radius, s.radius),
+-        mBrush.Get());
++    aCtx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s.x * kCanvasWidth, s.y * kCanvasHeight),
++                                    s.radius, s.radius),
++                      mBrush.Get());
+   }
+   mBrush->SetOpacity(1.0f);
+ }
+ 
+-void App::DrawContent(ID2D1DeviceContext* aCtx, D2D1_SIZE_F aSize, Phase aPhase) {
+-  if (aPhase == Phase::Welcome) {
+-    // Sol logo next to the name (one asset), tagline below.
+-    mLogo.Draw(mGraphics, (aSize.width - 364.0f) / 2, 150.0f);
+-    DrawCentered(aCtx, L"Less noise. More web.", mTaglineFormat.Get(), 300.0f,
+-                 40.0f, aSize, mTheme.muted);
+-    return;
++void App::FocusRing(ID2D1DeviceContext* aCtx, const D2D1_RECT_F& aRect, bool aCircle) {
++  mBrush->SetColor(mTheme.accent);
++  const float pad = 4.0f;
++  D2D1_RECT_F r = D2D1::RectF(aRect.left - pad, aRect.top - pad, aRect.right + pad,
++                              aRect.bottom + pad);
++  if (aCircle) {
++    aCtx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2),
++                                    (r.right - r.left) / 2, (r.bottom - r.top) / 2),
++                      mBrush.Get(), 2.0f);
++  } else {
++    aCtx->DrawRoundedRectangle(D2D1::RoundedRect(r, 12, 12), mBrush.Get(), 2.0f);
+   }
+-  DrawCentered(aCtx, PhaseTitle(aPhase), mTitleFormat.Get(), 230.0f, 50.0f,
+-               aSize, mTheme.text);
+-  DrawCentered(aCtx, L"This step is not built yet.", mSmallFormat.Get(), 290.0f,
+-               30.0f, aSize, mTheme.muted);
+ }
+ 
+-void App::DrawButton(ID2D1DeviceContext* aCtx, const Button& aButton) {
+-  bool hover = mHover == aButton.id;
+-  bool pressed = mPressed == aButton.id;
++void App::DrawItem(ID2D1DeviceContext* aCtx, const Item& aItem) {
++  const D2D1_RECT_F& r = aItem.rect;
++  bool hover = mHover == aItem.id && aItem.enabled;
++  bool pressed = mPressed == aItem.id && aItem.enabled;
++  float alpha = aItem.enabled ? 1.0f : 0.45f;
++
++  D2D1_MATRIX_3X2_F old;
++  aCtx->GetTransform(&old);
++  if (pressed) {
++    D2D1_POINT_2F c = D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2);
++    aCtx->SetTransform(D2D1::Matrix3x2F::Scale(0.98f, 0.98f, c) * old);
++  }
++
++  // Row background.
++  D2D1_COLOR_F fill = mTheme.text;
++  fill.a = (hover ? 0.12f : 0.06f) * alpha;
++  mBrush->SetColor(fill);
++  aCtx->FillRoundedRectangle(D2D1::RoundedRect(r, 10, 10), mBrush.Get());
++  if (aItem.checked && aItem.kind != ItemKind::Info) {
++    D2D1_COLOR_F border = mTheme.accent;
++    border.a = 0.9f * alpha;
++    mBrush->SetColor(border);
++    aCtx->DrawRoundedRectangle(D2D1::RoundedRect(r, 10, 10), mBrush.Get(), 1.5f);
++  }
++
++  float cy = (r.top + r.bottom) / 2;
++  float textLeft = r.left + 16;
++  if (aItem.kind == ItemKind::Radio) {
++    D2D1_POINT_2F c = D2D1::Point2F(r.left + 26, cy);
++    D2D1_COLOR_F ring = aItem.checked ? mTheme.accent : mTheme.muted;
++    ring.a *= alpha;
++    mBrush->SetColor(ring);
++    aCtx->DrawEllipse(D2D1::Ellipse(c, 9, 9), mBrush.Get(), 1.5f);
++    if (aItem.checked) {
++      aCtx->FillEllipse(D2D1::Ellipse(c, 5, 5), mBrush.Get());
++    }
++    textLeft = r.left + 50;
++  } else if (aItem.kind == ItemKind::Check) {
++    D2D1_RECT_F box = D2D1::RectF(r.left + 17, cy - 9, r.left + 35, cy + 9);
++    D2D1_COLOR_F c = aItem.checked ? mTheme.accent : mTheme.muted;
++    c.a *= alpha;
++    mBrush->SetColor(c);
++    if (aItem.checked) {
++      aCtx->FillRoundedRectangle(D2D1::RoundedRect(box, 5, 5), mBrush.Get());
++      mBrush->SetColor(mTheme.background);
++      aCtx->DrawLine(D2D1::Point2F(box.left + 4.5f, cy), D2D1::Point2F(box.left + 8, cy + 3.5f),
++                     mBrush.Get(), 2.0f);
++      aCtx->DrawLine(D2D1::Point2F(box.left + 8, cy + 3.5f),
++                     D2D1::Point2F(box.left + 13.5f, cy - 3.5f), mBrush.Get(), 2.0f);
++    } else {
++      aCtx->DrawRoundedRectangle(D2D1::RoundedRect(box, 5, 5), mBrush.Get(), 1.5f);
++    }
++    textLeft = r.left + 50;
++  }
++
++  D2D1_COLOR_F text = mTheme.text;
++  text.a = alpha;
++  float detailWidth = aItem.detail.empty() ? 0.0f : 190.0f;
++  DrawText(aCtx, aItem.text, mItemFormat.Get(),
++           D2D1::RectF(textLeft, r.top, r.right - 12 - detailWidth, r.bottom), text);
++  if (!aItem.detail.empty()) {
++    D2D1_COLOR_F muted = mTheme.muted;
++    muted.a = alpha;
++    DrawText(aCtx, aItem.detail, mDetailFormat.Get(),
++             D2D1::RectF(r.right - 12 - detailWidth, r.top, r.right - 12, r.bottom), muted);
++  }
++  if (mFocusVisible && mFocus == aItem.id) FocusRing(aCtx, r, false);
++  aCtx->SetTransform(old);
++}
++
++void App::DrawNav(ID2D1DeviceContext* aCtx, const Item& aItem) {
++  const D2D1_RECT_F& r = aItem.rect;
++  D2D1_POINT_2F center = D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2);
++  float radius = (r.right - r.left) / 2;
++  bool hover = mHover == aItem.id && aItem.enabled;
++  bool pressed = mPressed == aItem.id && aItem.enabled;
++  float alpha = aItem.enabled ? 1.0f : 0.35f;
++
+   D2D1_MATRIX_3X2_F old;
+   aCtx->GetTransform(&old);
+   float scale = pressed ? 0.96f : 1.0f;
+-  aCtx->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, aButton.center) * old);
++  aCtx->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, center) * old);
+ 
+-  if (aButton.id != kClose || hover) {
++  if (aItem.icon != Icon::Close || hover) {
+     D2D1_COLOR_F fill = hover ? mTheme.accent : mTheme.text;
+-    fill.a = hover ? 0.20f : 0.08f;
++    fill.a = (hover ? 0.20f : 0.08f) * alpha;
+     mBrush->SetColor(fill);
+-    aCtx->FillEllipse(D2D1::Ellipse(aButton.center, aButton.radius, aButton.radius),
+-                      mBrush.Get());
+-  }
+-  if (aButton.id == kNext) {
+-    mArrowRight.Draw(mGraphics, aButton.center.x - 14, aButton.center.y - 14);
+-  } else if (aButton.id == kBack) {
+-    mArrowLeft.Draw(mGraphics, aButton.center.x - 14, aButton.center.y - 14);
+-  } else if (aButton.id == kClose) {
+-    mClose.Draw(mGraphics, aButton.center.x - 10, aButton.center.y - 10);
++    aCtx->FillEllipse(D2D1::Ellipse(center, radius, radius), mBrush.Get());
+   }
+-  if (mFocusVisible && mFocus == aButton.id) {
+-    mBrush->SetColor(mTheme.accent);
+-    aCtx->DrawEllipse(
+-        D2D1::Ellipse(aButton.center, aButton.radius + 4, aButton.radius + 4),
+-        mBrush.Get(), 2.0f);
++  // Icons are SVGs; a disabled button is drawn through a faded layer.
++  D2D1_LAYER_PARAMETERS1 params = D2D1::LayerParameters1(
++      D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
++      D2D1::IdentityMatrix(), alpha, nullptr, D2D1_LAYER_OPTIONS1_NONE);
++  aCtx->PushLayer(&params, nullptr);
++  if (aItem.icon == Icon::Next) {
++    mArrowRight.Draw(mGraphics, center.x - 14, center.y - 14);
++  } else if (aItem.icon == Icon::Back) {
++    mArrowLeft.Draw(mGraphics, center.x - 14, center.y - 14);
++  } else if (aItem.icon == Icon::Close) {
++    mClose.Draw(mGraphics, center.x - 10, center.y - 10);
+   }
++  aCtx->PopLayer();
++  if (mFocusVisible && mFocus == aItem.id) FocusRing(aCtx, r, true);
+   aCtx->SetTransform(old);
+ }
+ 
+-void App::Render() {
+-  if (!mGraphics.BeginDraw()) {
++void App::DrawProgress(ID2D1DeviceContext* aCtx, Phase aPhase) {
++  const float width = 480.0f, height = 14.0f;
++  float left = (kCanvasWidth - width) / 2, top = 300.0f;
++  D2D1_RECT_F track = D2D1::RectF(left, top, left + width, top + height);
++  D2D1_COLOR_F trackColor = mTheme.text;
++  trackColor.a = 0.12f;
++  mBrush->SetColor(trackColor);
++  aCtx->FillRoundedRectangle(D2D1::RoundedRect(track, 7, 7), mBrush.Get());
++
++  float segLeft, segWidth;
++  if (aPhase == Phase::ImportSummary) {
++    float p = 0.0f;
++    segLeft = left;
++    segWidth = std::max(14.0f, width * p);
++  } else {
++    // Indeterminate: a segment that glides back and forth.
++    segWidth = 160.0f;
++    float phase = mReducedMotion ? 0.5f : 0.5f - 0.5f * std::cos(mTime * 1.6f);
++    segLeft = left + (width - segWidth) * phase;
++  }
++  D2D1_RECT_F seg = D2D1::RectF(segLeft, top, segLeft + segWidth, top + height);
++  mBrush->SetColor(mTheme.accent);
++  aCtx->FillRoundedRectangle(D2D1::RoundedRect(seg, 7, 7), mBrush.Get());
++  // A small spark at the front of the segment.
++  mBrush->SetColor(mTheme.stars[1]);
++  aCtx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(seg.right - 7, top + height / 2), 4, 4),
++                    mBrush.Get());
++}
++
++void App::DrawScreen(ID2D1DeviceContext* aCtx, const Screen& aScreen, Phase aPhase) {
++  if (aScreen.body == Body::Welcome) {
++    mLogo.Draw(mGraphics, (kCanvasWidth - 364.0f) / 2, 150.0f);
++    DrawText(aCtx, L"Less noise. More web.", mTaglineFormat.Get(),
++             D2D1::RectF(0, 300, kCanvasWidth, 340), mTheme.muted);
+     return;
+   }
++  DrawText(aCtx, aScreen.heading, mTitleFormat.Get(), D2D1::RectF(0, 56, kCanvasWidth, 106),
++           mTheme.text);
++  DrawText(aCtx, aScreen.subtitle, mSmallFormat.Get(), D2D1::RectF(0, 108, kCanvasWidth, 138),
++           mTheme.muted);
++  if (aScreen.body == Body::Progress) {
++    DrawProgress(aCtx, aPhase);
++    return;
++  }
++  for (const Item& item : aScreen.items) DrawItem(aCtx, item);
++}
++
++void App::Render() {
++  if (!mGraphics.BeginDraw()) return;
+   ID2D1DeviceContext* ctx = mGraphics.Context();
+-  D2D1_SIZE_F size = D2D1::SizeF(kWidthDip, kHeightDip);
+ 
+-  DrawBackground(ctx, size);
++  DrawBackground(ctx);
+ 
+-  auto layer = [&](float aOpacity, Phase aPhase) {
++  auto layer = [&](float aOpacity, const Screen& aScreen, Phase aPhase) {
+     D2D1_LAYER_PARAMETERS1 params = D2D1::LayerParameters1(
+         D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+         D2D1::IdentityMatrix(), aOpacity, nullptr, D2D1_LAYER_OPTIONS1_NONE);
+     ctx->PushLayer(&params, nullptr);
+-    DrawContent(ctx, size, aPhase);
++    DrawScreen(ctx, aScreen, aPhase);
+     ctx->PopLayer();
+   };
+   if (mNav.InTransition()) {
+-    layer(1.0f - mNav.Progress(), mNav.From());
+-    layer(mNav.Progress(), mNav.To());
++    layer(1.0f - mNav.Progress(), mFromScreen, mFromPhase);
++    layer(mNav.Progress(), mScreen, mNav.To());
+   } else {
+-    DrawContent(ctx, size, mNav.To());
++    DrawScreen(ctx, mScreen, mNav.To());
+   }
+-
+-  for (const Button& b : Buttons()) {
+-    DrawButton(ctx, b);
++  for (const Item& item : mItems) {
++    if (item.kind == ItemKind::Nav) DrawNav(ctx, item);
+   }
+ 
+   if (!mGraphics.EndDraw()) {
+@@ -486,10 +730,16 @@ void App::Render() {
+ }  // namespace
+ 
+ int WINAPI wWinMain(HINSTANCE aInstance, HINSTANCE, PWSTR, int) {
+-  App app;
+-  if (!app.Create(aInstance)) {
+-    return 1;
++  CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
++  int result = 0;
++  {
++    App app;
++    if (app.Create(aInstance)) {
++      app.Run();
++    } else {
++      result = 1;
++    }
+   }
+-  app.Run();
+-  return 0;
++  CoUninitialize();
++  return result;
+ }
+diff --git a/browser/installer/sol/src/model.cpp b/browser/installer/sol/src/model.cpp
+new file mode 100644
+index 00000000..e940bb6f
+--- /dev/null
++++ b/browser/installer/sol/src/model.cpp
+@@ -0,0 +1,84 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#include "model.h"
++
++// Names written with \u escapes so the file builds the same with any compiler
++// and source encoding.
++const Language kLanguages[kLanguageCount] = {
++    {L"English", L"en"},
++    {L"\u010Ce\u0161tina", L"cs"},
++    {L"Deutsch", L"de"},
++    {L"Fran\u00E7ais", L"fr"},
++    {L"Espa\u00F1ol", L"es"},
++    {L"Italiano", L"it"},
++    {L"Polski", L"pl"},
++    {L"Sloven\u010Dina", L"sk"},
++    {L"\u65E5\u672C\u8A9E", L"ja"},
++    {L"\u4E2D\u6587", L"zh"},
++    {L"\uD55C\uAD6D\uC5B4", L"ko"},
++    {L"\u0420\u0443\u0441\u0441\u043A\u0438\u0439", L"ru"},
++    {L"\u0423\u043A\u0440\u0430\u0457\u043D\u0441\u044C\u043A\u0430", L"uk"},
++};
++
++const wchar_t* const kEngineNames[kEngineCount] = {
++    L"Sol Stable", L"Sol Beta", L"Sol Nightly", L"Sol Custom"};
++
++const wchar_t* const kDataTypeNames[kDataTypeCount] = {
++    L"Bookmarks", L"History", L"Passwords", L"Cookies",
++    L"Open tabs", L"Extensions", L"Settings"};
++
++Phase NextPhase(const Model& aModel, Phase aFrom) {
++  switch (aFrom) {
++    case Phase::Welcome: return Phase::ImportData;
++    case Phase::ImportData:
++      return aModel.importEnabled ? Phase::SelectBrowser : Phase::SelectEngine;
++    case Phase::SelectBrowser: return Phase::SelectDataTypes;
++    case Phase::SelectDataTypes: return Phase::ImportSummary;
++    case Phase::ImportSummary: return Phase::SelectEngine;
++    case Phase::SelectEngine: return Phase::SelectLanguage;
++    case Phase::SelectLanguage: return Phase::Install;
++    case Phase::Install: return Phase::FirstRun;
++    default: return aFrom;
++  }
++}
++
++Phase PreviousPhase(const Model& aModel, Phase aFrom) {
++  switch (aFrom) {
++    case Phase::ImportData: return Phase::Welcome;
++    case Phase::SelectBrowser: return Phase::ImportData;
++    case Phase::SelectDataTypes: return Phase::SelectBrowser;
++    case Phase::ImportSummary: return Phase::SelectDataTypes;
++    case Phase::SelectEngine:
++      return aModel.importEnabled ? Phase::ImportSummary : Phase::ImportData;
++    case Phase::SelectLanguage: return Phase::SelectEngine;
++    case Phase::Install: return Phase::SelectLanguage;
++    default: return aFrom;
++  }
++}
++
++bool CanGoNext(const Model& aModel, Phase aPhase) {
++  switch (aPhase) {
++    case Phase::SelectBrowser:
++      return aModel.browser >= 0 && aModel.browser < int(aModel.browsers.size()) &&
++             aModel.browsers[aModel.browser].installed;
++    case Phase::SelectDataTypes:
++      // Passwords cannot be imported yet, so they do not count.
++      return (aModel.dataTypes & ~unsigned(kPasswords)) != 0;
++    case Phase::ImportSummary:
++      return aModel.importState == Model::ImportState::Done;
++    case Phase::FirstRun: return false;
++    default: return true;
++  }
++}
++
++bool CanGoBack(const Model& aModel, Phase aPhase) {
++  switch (aPhase) {
++    case Phase::Welcome:
++    case Phase::FirstRun: return false;
++    case Phase::ImportSummary:
++      return aModel.importState != Model::ImportState::Running;
++    default: return true;
++  }
++}
+diff --git a/browser/installer/sol/src/model.h b/browser/installer/sol/src/model.h
+new file mode 100644
+index 00000000..5c845512
+--- /dev/null
++++ b/browser/installer/sol/src/model.h
+@@ -0,0 +1,45 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef SOL_INSTALLER_MODEL_H_
++#define SOL_INSTALLER_MODEL_H_
++
++#include <memory>
++#include <vector>
++
++#include "importer.h"
++#include "phase.h"
++
++constexpr int kEngineCount = 4;
++constexpr int kLanguageCount = 13;
++
++struct Language {
++  const wchar_t* name;  // in its own language
++  const wchar_t* code;  // BCP 47
++};
++extern const Language kLanguages[kLanguageCount];
++extern const wchar_t* const kEngineNames[kEngineCount];
++extern const wchar_t* const kDataTypeNames[kDataTypeCount];
++
++// The choices of the user and the state of the import.
++struct Model {
++  bool importEnabled = true;
++  int browser = -1;  // index into browsers, -1 = nothing chosen
++  unsigned dataTypes = kBookmarks | kHistory | kOpenTabs | kSettings;
++  int engine = 0;    // Sol Stable
++  int language = 0;  // English
++
++  std::vector<BrowserInfo> browsers;  // detected installed browsers
++
++  enum class ImportState { Idle, Running, Done };
++  ImportState importState = ImportState::Idle;
++  std::shared_ptr<ImportResult> importResult;
++};
++
++Phase NextPhase(const Model& aModel, Phase aFrom);
++Phase PreviousPhase(const Model& aModel, Phase aFrom);
++bool CanGoNext(const Model& aModel, Phase aPhase);
++bool CanGoBack(const Model& aModel, Phase aPhase);
++
++#endif  // SOL_INSTALLER_MODEL_H_
+diff --git a/browser/installer/sol/src/phase.h b/browser/installer/sol/src/phase.h
+index 0f808525..3e4dd1fb 100644
+--- a/browser/installer/sol/src/phase.h
++++ b/browser/installer/sol/src/phase.h
+@@ -7,12 +7,14 @@
+ 
+ #include <algorithm>
+ 
+-// The phases of the installer, in order.
++// The phases of the installer, in order. ImportSummary is the last step of
++// the import wizard (Import data, Select browser, Select data types).
+ enum class Phase {
+   Welcome,
+   ImportData,
+   SelectBrowser,
+   SelectDataTypes,
++  ImportSummary,
+   SelectEngine,
+   SelectLanguage,
+   Install,
+@@ -20,51 +22,22 @@ enum class Phase {
+   Count,
+ };
+ 
+-inline const wchar_t* PhaseTitle(Phase p) {
+-  switch (p) {
+-    case Phase::Welcome: return L"Welcome";
+-    case Phase::ImportData: return L"Import data";
+-    case Phase::SelectBrowser: return L"Select browser";
+-    case Phase::SelectDataTypes: return L"Select data types";
+-    case Phase::SelectEngine: return L"Select engine";
+-    case Phase::SelectLanguage: return L"Select language";
+-    case Phase::Install: return L"Install";
+-    case Phase::FirstRun: return L"First run";
+-    default: return L"";
+-  }
+-}
+-
+ // Moves between phases with a short cross fade. Rendering asks for the phase
+ // that is fading out (From), the phase that is fading in (To) and the progress.
++// Which phase comes next is decided by NextPhase / PreviousPhase (model.h).
+ class Navigator {
+  public:
+   static constexpr float kTransitionSeconds = 0.2f;
+ 
+-  Phase Current() const { return mTo; }
+   Phase From() const { return mFrom; }
+   Phase To() const { return mTo; }
+   bool InTransition() const { return mT < 1.0f; }
+   // 0 -> 1 during a transition, 1 when idle.
+   float Progress() const { return mT; }
+ 
+-  bool CanGoNext() const { return Index(mTo) + 1 < Index(Phase::Count); }
+-  bool CanGoBack() const { return Index(mTo) > 0; }
+-
+-  bool Next() { return GoTo(CanGoNext() ? Phase(Index(mTo) + 1) : mTo); }
+-  bool Back() { return GoTo(CanGoBack() ? Phase(Index(mTo) - 1) : mTo); }
+-
+-  // reducedMotion: jump straight to the new phase.
++  // aReduced: jump straight to the new phase.
+   void SetReducedMotion(bool aReduced) { mReduced = aReduced; }
+ 
+-  void Update(float aSeconds) {
+-    if (mT < 1.0f) {
+-      mT = std::min(1.0f, mT + aSeconds / kTransitionSeconds);
+-    }
+-  }
+-
+- private:
+-  static int Index(Phase p) { return static_cast<int>(p); }
+-
+   bool GoTo(Phase aTarget) {
+     if (aTarget == mTo) {
+       return false;
+@@ -75,6 +48,13 @@ class Navigator {
+     return true;
+   }
+ 
++  void Update(float aSeconds) {
++    if (mT < 1.0f) {
++      mT = std::min(1.0f, mT + aSeconds / kTransitionSeconds);
++    }
++  }
++
++ private:
+   Phase mFrom = Phase::Welcome;
+   Phase mTo = Phase::Welcome;
+   float mT = 1.0f;
+diff --git a/browser/installer/sol/src/ui.cpp b/browser/installer/sol/src/ui.cpp
+new file mode 100644
+index 00000000..665d9ffa
+--- /dev/null
++++ b/browser/installer/sol/src/ui.cpp
+@@ -0,0 +1,276 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#include "ui.h"
++
++namespace {
++
++enum ContentId {
++  kImportYes = kFirstContentId,      // 100
++  kImportNo,                         // 101
++  kBrowserBase = 110,                // 110..114
++  kDataTypeBase = 120,               // 120..126
++  kSummaryBase = 130,                // 130..
++  kEngineBase = 140,                 // 140..143
++  kLanguageBase = 150,               // 150..162
++  kFirstRunSignIn = 170,
++  kFirstRunTheme,
++  kFirstRunImport,
++  kFirstRunStart,
++};
++
++// Places items in a grid centered on the canvas.
++void Layout(std::vector<Item>& aItems, int aColumns, float aTop,
++            float aRowHeight, float aRowPitch, float aColumnWidth) {
++  const float gap = 12.0f;
++  float totalWidth = aColumns * aColumnWidth + (aColumns - 1) * gap;
++  float left = (kCanvasWidth - totalWidth) / 2;
++  int rows = (int(aItems.size()) + aColumns - 1) / aColumns;
++  for (size_t i = 0; i < aItems.size(); ++i) {
++    int col = int(i) / rows;
++    int row = int(i) % rows;
++    float x = left + col * (aColumnWidth + gap);
++    float y = aTop + row * aRowPitch;
++    aItems[i].rect = D2D1::RectF(x, y, x + aColumnWidth, y + aRowHeight);
++  }
++}
++
++Item MakeItem(int aId, ItemKind aKind, std::wstring aText, bool aChecked = false,
++              bool aEnabled = true, std::wstring aDetail = L"") {
++  Item item;
++  item.id = aId;
++  item.kind = aKind;
++  item.text = std::move(aText);
++  item.checked = aChecked;
++  item.enabled = aEnabled;
++  item.detail = std::move(aDetail);
++  return item;
++}
++
++bool IsChromiumBrowser(const Model& aModel) {
++  if (aModel.browser < 0 || aModel.browser >= int(aModel.browsers.size()))
++    return false;
++  BrowserId id = aModel.browsers[aModel.browser].id;
++  return id == BrowserId::Chrome || id == BrowserId::Edge || id == BrowserId::Opera;
++}
++
++}  // namespace
++
++std::wstring ImportStatusText(const ImportItemResult& aItem) {
++  switch (aItem.status) {
++    case ImportStatus::Copied:
++      return aItem.bytes
++                 ? std::to_wstring(aItem.files) + (aItem.files == 1 ? L" file, " : L" files, ") +
++                       FormatBytes(aItem.bytes)
++                 : std::to_wstring(aItem.files) + L" found";
++    case ImportStatus::NotFound: return L"Not found";
++    case ImportStatus::Failed: return L"Could not read (is the browser open?)";
++    case ImportStatus::NotAvailable: return L"Not available yet";
++    default: return L"";
++  }
++}
++
++Screen BuildScreen(Phase aPhase, const Model& aModel) {
++  Screen s;
++  switch (aPhase) {
++    case Phase::Welcome:
++      s.body = Body::Welcome;
++      break;
++
++    case Phase::ImportData:
++      s.heading = L"Import data";
++      s.subtitle = L"Bring your bookmarks and settings from another browser.";
++      s.items.push_back(MakeItem(kImportYes, ItemKind::Radio,
++                                 L"Import from another browser", aModel.importEnabled));
++      s.items.push_back(MakeItem(kImportNo, ItemKind::Radio, L"Start fresh",
++                                 !aModel.importEnabled));
++      Layout(s.items, 1, 180, 44, 52, 460);
++      break;
++
++    case Phase::SelectBrowser: {
++      s.heading = L"Select browser";
++      s.subtitle = L"Import data from:";
++      for (size_t i = 0; i < aModel.browsers.size(); ++i) {
++        const BrowserInfo& b = aModel.browsers[i];
++        s.items.push_back(MakeItem(kBrowserBase + int(i), ItemKind::Radio, b.name,
++                                   aModel.browser == int(i), b.installed,
++                                   b.installed ? L"" : L"Not found"));
++      }
++      Layout(s.items, 1, 160, 44, 52, 460);
++      break;
++    }
++
++    case Phase::SelectDataTypes: {
++      s.heading = L"Select data types";
++      s.subtitle = L"Choose what to import.";
++      bool chromium = IsChromiumBrowser(aModel);
++      for (int i = 0; i < kDataTypeCount; ++i) {
++        unsigned bit = 1u << i;
++        bool enabled = bit != kPasswords;
++        std::wstring detail;
++        if (bit == kPasswords) detail = L"Not available yet";
++        if (bit == kExtensions && chromium) detail = L"Names only";
++        s.items.push_back(MakeItem(kDataTypeBase + i, ItemKind::Check,
++                                   kDataTypeNames[i], (aModel.dataTypes & bit) != 0,
++                                   enabled, detail));
++      }
++      Layout(s.items, 2, 170, 44, 52, 300);
++      break;
++    }
++
++    case Phase::ImportSummary: {
++      if (aModel.importState != Model::ImportState::Done) {
++        s.body = Body::Progress;
++        s.heading = L"Importing\u2026";
++        std::wstring from = aModel.browser >= 0 && aModel.browser < int(aModel.browsers.size())
++                                ? aModel.browsers[aModel.browser].name
++                                : L"";
++        s.subtitle = L"Copying your data from " + from + L".";
++        break;
++      }
++      s.heading = L"Import summary";
++      const ImportResult* r = aModel.importResult.get();
++      s.subtitle = (r && r->ok) ? L"Sol will finish the import when it starts."
++                                : L"The import did not finish.";
++      int n = 0;
++      if (r) {
++        for (const ImportItemResult& item : r->items) {
++          if (item.status == ImportStatus::Skipped) continue;
++          int bitIndex = 0;
++          while ((1u << bitIndex) != unsigned(item.type)) ++bitIndex;
++          s.items.push_back(MakeItem(kSummaryBase + n++, ItemKind::Info,
++                                     kDataTypeNames[bitIndex], false, true,
++                                     ImportStatusText(item)));
++        }
++        if (!r->error.empty()) {
++          s.items.push_back(MakeItem(kSummaryBase + n++, ItemKind::Info, r->error));
++        }
++      }
++      Layout(s.items, 1, 160, 40, 46, 500);
++      break;
++    }
++
++    case Phase::SelectEngine:
++      s.heading = L"Select engine";
++      s.subtitle = L"Choose the Sol release channel.";
++      for (int i = 0; i < kEngineCount; ++i) {
++        s.items.push_back(MakeItem(kEngineBase + i, ItemKind::Radio, kEngineNames[i],
++                                   aModel.engine == i));
++      }
++      Layout(s.items, 1, 160, 44, 52, 460);
++      break;
++
++    case Phase::SelectLanguage:
++      s.heading = L"Select language";
++      s.subtitle = L"";
++      for (int i = 0; i < kLanguageCount; ++i) {
++        s.items.push_back(MakeItem(kLanguageBase + i, ItemKind::Radio,
++                                   kLanguages[i].name, aModel.language == i));
++      }
++      Layout(s.items, 2, 130, 38, 44, 300);
++      break;
++
++    case Phase::Install:
++      s.body = Body::Progress;
++      s.heading = L"Installing Sol\u2026";
++      s.subtitle = L"This is a preview. Nothing is installed yet.";
++      break;
++
++    case Phase::FirstRun:
++      s.heading = L"Welcome to Sol";
++      s.subtitle = L"";
++      s.items.push_back(MakeItem(kFirstRunSignIn, ItemKind::Action, L"Sign in to Sol Sync",
++                                 false, false, L"Coming soon"));
++      s.items.push_back(MakeItem(kFirstRunTheme, ItemKind::Action, L"Choose theme",
++                                 false, false, L"Coming soon"));
++      s.items.push_back(MakeItem(kFirstRunImport, ItemKind::Action, L"Import data",
++                                 false, false, L"Coming soon"));
++      s.items.push_back(MakeItem(kFirstRunStart, ItemKind::Action, L"Start browsing"));
++      Layout(s.items, 1, 160, 44, 52, 460);
++      break;
++
++    default:
++      break;
++  }
++  return s;
++}
++
++std::vector<Item> BuildNavItems(Phase aPhase, const Model& aModel) {
++  std::vector<Item> out;
++  if (CanGoBack(aModel, aPhase) ) {
++    Item b;
++    b.id = kNavBack;
++    b.kind = ItemKind::Nav;
++    b.icon = Icon::Back;
++    b.text = L"Back";
++    b.circle = true;
++    b.rect = D2D1::RectF(56 - 22, 76 - 22, 56 + 22, 76 + 22);
++    out.push_back(b);
++  }
++  if (aPhase != Phase::FirstRun) {
++    Item n;
++    n.id = kNavNext;
++    n.kind = ItemKind::Nav;
++    n.icon = Icon::Next;
++    n.text = L"Next";
++    n.circle = true;
++    n.enabled = CanGoNext(aModel, aPhase);
++    n.rect = D2D1::RectF(480 - 28, 540 - 28, 480 + 28, 540 + 28);
++    out.push_back(n);
++  }
++  Item c;
++  c.id = kNavClose;
++  c.kind = ItemKind::Nav;
++  c.icon = Icon::Close;
++  c.text = L"Close";
++  c.circle = true;
++  c.rect = D2D1::RectF(960 - 40 - 16, 28 - 16, 960 - 40 + 16, 28 + 16);
++  out.push_back(c);
++  return out;
++}
++
++Action ActivateContent(Phase aPhase, Model& aModel, int aId) {
++  switch (aPhase) {
++    case Phase::ImportData:
++      if (aId == kImportYes || aId == kImportNo) {
++        aModel.importEnabled = aId == kImportYes;
++        return Action::Changed;
++      }
++      break;
++    case Phase::SelectBrowser:
++      if (aId >= kBrowserBase && aId < kBrowserBase + int(aModel.browsers.size()) &&
++          aModel.browsers[aId - kBrowserBase].installed) {
++        aModel.browser = aId - kBrowserBase;
++        return Action::Changed;
++      }
++      break;
++    case Phase::SelectDataTypes:
++      if (aId >= kDataTypeBase && aId < kDataTypeBase + kDataTypeCount) {
++        unsigned bit = 1u << (aId - kDataTypeBase);
++        if (bit != kPasswords) {
++          aModel.dataTypes ^= bit;
++          return Action::Changed;
++        }
++      }
++      break;
++    case Phase::SelectEngine:
++      if (aId >= kEngineBase && aId < kEngineBase + kEngineCount) {
++        aModel.engine = aId - kEngineBase;
++        return Action::Changed;
++      }
++      break;
++    case Phase::SelectLanguage:
++      if (aId >= kLanguageBase && aId < kLanguageBase + kLanguageCount) {
++        aModel.language = aId - kLanguageBase;
++        return Action::Changed;
++      }
++      break;
++    case Phase::FirstRun:
++      if (aId == kFirstRunStart) return Action::CloseInstaller;
++      break;
++    default:
++      break;
++  }
++  return Action::None;
++}
+diff --git a/browser/installer/sol/src/ui.h b/browser/installer/sol/src/ui.h
+new file mode 100644
+index 00000000..e38da7ce
+--- /dev/null
++++ b/browser/installer/sol/src/ui.h
+@@ -0,0 +1,57 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++#ifndef SOL_INSTALLER_UI_H_
++#define SOL_INSTALLER_UI_H_
++
++#include <d2d1.h>
++
++#include <string>
++#include <vector>
++
++#include "model.h"
++#include "phase.h"
++
++// Ids of the buttons that are on every screen.
++enum NavId { kNavNext = 1, kNavBack = 2, kNavClose = 3 };
++// Content item ids start here (they are unique over all screens).
++constexpr int kFirstContentId = 100;
++
++enum class ItemKind { Nav, Radio, Check, Action, Info };
++enum class Icon { None, Next, Back, Close };
++
++struct Item {
++  int id = 0;
++  ItemKind kind = ItemKind::Info;
++  Icon icon = Icon::None;
++  std::wstring text;
++  std::wstring detail;
++  bool checked = false;
++  bool enabled = true;
++  bool circle = false;  // nav buttons are circles
++  D2D1_RECT_F rect = {};  // DIPs, 960 x 640 canvas
++};
++
++// What a screen shows: heading, subtitle and the content items.
++enum class Body { Welcome, Items, Progress };
++struct Screen {
++  Body body = Body::Items;
++  std::wstring heading;
++  std::wstring subtitle;
++  std::vector<Item> items;
++};
++
++constexpr float kCanvasWidth = 960.0f;
++constexpr float kCanvasHeight = 640.0f;
++
++Screen BuildScreen(Phase aPhase, const Model& aModel);
++// Navigation buttons for a phase (always last in the item list).
++std::vector<Item> BuildNavItems(Phase aPhase, const Model& aModel);
++
++enum class Action { None, Changed, CloseInstaller };
++Action ActivateContent(Phase aPhase, Model& aModel, int aId);
++
++std::wstring ImportStatusText(const ImportItemResult& aItem);
++
++#endif  // SOL_INSTALLER_UI_H_
+-- 
+2.43.0
+

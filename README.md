@@ -1,61 +1,73 @@
+<div align="center">
+  <img src="sol-avatar-dark.png" alt="Sol Browser" width="128" />
+
 # Sol Browser
 
 **Light for the web.**
 
-Sol Browser is an independent web browser built on the Gecko engine
-(Firefox ESR 153.8). It is not a theme or a set of CSS tweaks on top of
-Firefox: Sol is developed as its own product, with its own identity, UI,
-sync, updater, installer and ProxyLink integration. Many of these parts are
-still planned (see [Status](#status)).
+Sol Browser je nezávislý webový prohlížeč postavený na Firefox ESR 153.8 a Gecko.
 
-Sol Browser is **not affiliated with, endorsed by or sponsored by Mozilla**.
-"Firefox" and "Mozilla" are trademarks of the Mozilla Foundation.
+[![Downloads](https://img.shields.io/github/downloads/vojtechhojda-create/sol-browser/total?label=Downloads&style=flat-square)](https://github.com/vojtechhojda-create/sol-browser/releases)
+[![Stars](https://img.shields.io/github/stars/vojtechhojda-create/sol-browser?label=Stars&style=flat-square)](https://github.com/vojtechhojda-create/sol-browser/stargazers)
+[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg?style=flat-square)](LICENSE)
 
-## This repository
+</div>
 
-This repository does **not** contain the browser source tree. It contains the
-**Sol patch series** and the build workflow. The build fetches the upstream
-tag `FIREFOX_153_8_0esr_RELEASE` from
-[mozilla-firefox/firefox](https://github.com/mozilla-firefox/firefox) and applies
-the patches in `sol-patches/` on top of it.
+## O projektu
 
-```
-sol-patches/            numbered patch series (0000 = build fix, 0001+ = Sol)
-.github/workflows/      sol-build.yml - Windows build via GitHub Actions
-```
+Tento repozitář neobsahuje celý zdrojový strom Firefoxu. Obsahuje 
+**číslo­vanou řadu patchů pro Sol** a workflow pro sestavení Windows verze.
 
-Patch rules:
+Build načte upstream tag `FIREFOX_153_8_0esr_RELEASE` z projektu Mozilla Firefox a postupně na něj aplikuje patche ze složky `sol-patches/`.
 
-- `0000` is applied with `git apply` (build fix, not a Sol feature).
-- `0001` and later are applied in order with `git am --3way`.
+> [!IMPORTANT]
+> Sol Browser není spojený s Mozillou, ani není Mozillou podporovaný nebo schválený. Firefox a Mozilla jsou ochranné známky Mozilla Foundation.
 
-This is a standalone repository (not a GitHub fork) with its own history.
+## Funkce
 
-## Building
+- vlastní Sol branding, ikony a název
+- Sol Dark, Sol Light a Sol Waves motivy
+- vestavěný Sol Ad Block
+- vlastní stránka `about:sol`
+- vlastní Sol New Tab
+- vlastní Sol menu, nastavení a styly rozhraní
 
-Builds run in GitHub Actions: **Actions -> Sol Windows build -> Run workflow**.
+## Stav projektu
 
-| Input | Meaning |
-| --- | --- |
-| `apply_sol_patches` | `false` builds unmodified ESR first, `true` applies the Sol series and uses `browser/branding/sol` |
-| `upstream_tag` | upstream Firefox tag, default `FIREFOX_153_8_0esr_RELEASE` |
-| `rust_version` | Rust toolchain pin after bootstrap, empty keeps what bootstrap installs |
+> **Early alpha — projekt není určený jako primární prohlížeč.**
 
-The output is a ZIP package (`sol-windows-package` artifact) produced by
-`./mach package`. An installer is not built yet.
+Aktuálně jsou implementovány branding, motivy, Ad Block, uvítací stránka a Sol New Tab. Finální instalátor, Sol Sync, updater a další plánované funkce jsou stále ve vývoji.
 
-## Status
+## Sestavení
 
-Early alpha. Patches 0000-0010 are the current series: build fix, branding,
-built-in themes, Sol Ad Block, `about:sol` welcome page, settings, and the Sol
-New Tab page. Everything else is planned and not implemented.
+Buildy probíhají přes GitHub Actions:
 
-## License
+**Actions → Sol Windows build → Run workflow**
 
-Sol patches are licensed under the [Mozilla Public License 2.0](LICENSE),
-the same license as the upstream code they modify. See [NOTICE](NOTICE) and
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+| Vstup | Význam |
+|---|---|
+| `apply_sol_patches` | `false` sestaví nezměněné ESR; `true` aplikuje Sol patche |
+| `upstream_tag` | upstream Firefox tag, výchozí `FIREFOX_153_8_0esr_RELEASE` |
+| `rust_version` | Rust toolchain, výchozí `1.99.1` |
 
-## Contributing and security
+Výsledek se objeví jako artefakt **`sol-windows-package`** – ZIP vytvořený příkazem `./mach package`.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+## Jak fungují patche
+
+- `0000-*` — buildovací oprava použitá přes `git apply`
+- `0001-*` a další — Sol patche aplikované přes `git am --3way`
+
+Patche se vždy aplikují ve správném číselném pořadí.
+
+## Příspěvky a bezpečnost
+
+- [Pravidla pro přispívání](CONTRIBUTING.md)
+- [Bezpečnostní politika](SECURITY.md)
+- [Report chyby](https://github.com/vojtechhojda-create/sol-browser/issues/new?template=bug_report.md)
+- [Návrh funkce](https://github.com/vojtechhojda-create/sol-browser/issues/new?template=feature_request.md)
+
+## Licence
+
+Sol patche jsou vydané pod [Mozilla Public License 2.0](LICENSE).
+
+Viz také [NOTICE](NOTICE) a [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

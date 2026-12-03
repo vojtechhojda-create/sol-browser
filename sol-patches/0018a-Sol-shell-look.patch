@@ -1,0 +1,659 @@
+From 5fcf5ad3c208368525b61ee2d3d65105b19625bc Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Thu, 3 Dec 2026 04:47:31 +0000
+Subject: [PATCH] Sol shell look: Space tint, rounded web card, top row, Sol
+ icon variants
+
+Makes the browser follow the Sol shell design instead of the Firefox default.
+
+Layout
+- sidebar.revamp and sidebar.verticalTabs are on by default.
+- CustomizableUI: one default list for the nav-bar, also used with vertical
+  tabs (which had its own list with Sol View and the tab list button, so the
+  earlier list was never applied): sidebar button, back, forward, reload,
+  address bar, downloads (hidden until used). The extensions button follows
+  at the end of the toolbar.
+- The address bar has a fixed width (--sol-urlbar-width) and is centered over
+  the web content; the extensions button sits next to it. The bookmark star
+  is hidden (it is not a toolbar item). The sidebar tool buttons are hidden
+  (sol.ui.minimalSidebar).
+
+Look
+- Window background is the Space colour mixed into the theme base
+  (sol.ui.space.color, one fixed Space for now), with an optional fine grain
+  (sol.ui.grain). Toolbar and sidebar are transparent on it.
+- The web content is an inset card with rounded corners and a soft shadow.
+
+Sol icon
+- sol-menu-a.svg (orange tile) and sol-menu-b.svg (black tile) replace
+  sol-menu.svg. gSolShell picks the variant with more contrast to the window
+  background (WCAG), outlines the tile if neither reaches 3:1, and fades
+  between variants in 2 x 100 ms (not with reduced motion).
+
+Brand
+- The label in the address bar for internal pages is the application name,
+  not brand.properties, so a Firefox language pack cannot turn it into
+  "Firefox". Firefox View and other brand terms in the Czech UI still come
+  from the language pack; that needs Sol's own language packs.
+
+Not in this patch: Space header and Spaces, Command Bar, brand terms in
+language packs, ordering of the tab list and the New tab button.
+---
+ browser/app/profile/firefox.js                |  14 +-
+ browser/base/content/browser-main.js          |   1 +
+ browser/base/content/browser-siteIdentity.js  |   5 +-
+ browser/base/content/browser-sol.js           | 207 ++++++++++++++++++
+ browser/base/jar.mn                           |   1 +
+ .../customizableui/CustomizableUI.sys.mjs     |  16 +-
+ browser/components/sidebar/sidebar-main.css   |   9 +
+ browser/themes/shared/browser-shared.css      |   1 +
+ browser/themes/shared/icons/sol-grain.svg     |  10 +
+ browser/themes/shared/icons/sol-menu-a.svg    |   9 +
+ browser/themes/shared/icons/sol-menu-b.svg    |   9 +
+ browser/themes/shared/icons/sol-menu.svg      |   8 -
+ browser/themes/shared/jar.inc.mn              |   5 +-
+ browser/themes/shared/sol-shell.css           | 101 +++++++++
+ browser/themes/shared/toolbarbutton-icons.css |  22 +-
+ 15 files changed, 388 insertions(+), 30 deletions(-)
+ create mode 100644 browser/base/content/browser-sol.js
+ create mode 100644 browser/themes/shared/icons/sol-grain.svg
+ create mode 100644 browser/themes/shared/icons/sol-menu-a.svg
+ create mode 100644 browser/themes/shared/icons/sol-menu-b.svg
+ delete mode 100644 browser/themes/shared/icons/sol-menu.svg
+ create mode 100644 browser/themes/shared/sol-shell.css
+
+diff --git a/browser/app/profile/firefox.js b/browser/app/profile/firefox.js
+index 3c3d1033..21cdb23e 100644
+--- a/browser/app/profile/firefox.js
++++ b/browser/app/profile/firefox.js
+@@ -2198,11 +2198,8 @@ pref("pdfjs.handleOctetStream", true);
+ 
+ // Is the sidebar positioned ahead of the content browser
+ pref("sidebar.position_start", true);
+-#ifdef NIGHTLY_BUILD
++// Sol: the sidebar and vertical tabs are the base of the Sol shell.
+ pref("sidebar.revamp", true);
+-#else
+-pref("sidebar.revamp", false);
+-#endif
+ pref("sidebar.revamp.round-content-area", true);
+ pref("sidebar.animation.enabled", true);
+ pref("sidebar.animation.duration-ms", 200);
+@@ -2214,9 +2211,16 @@ pref("sidebar.animation.expand-on-hover.delay-duration-ms", 200);
+ // you can introduce a new tool to the sidebar launcher.
+ pref("sidebar.main.tools", "");
+ pref("sidebar.installed.extensions", "");
+-pref("sidebar.verticalTabs", false);
++pref("sidebar.verticalTabs", true);
+ pref("sidebar.verticalTabs.dragToPinPromo.dismissed", false);
+ pref("sidebar.visibility", "always-show");
++// Sol shell look. sol.ui.space.color is the colour of the active Space (one
++// fixed Space until Spaces exist). sol.ui.grain turns the fine grain on the
++// window background on or off. sol.ui.minimalSidebar hides the tool buttons
++// at the bottom of the sidebar.
++pref("sol.ui.space.color", "#2F6F4E");
++pref("sol.ui.grain", true);
++pref("sol.ui.minimalSidebar", true);
+ // Sidebar UI state is stored per-window via session restore. Use this pref
+ // as a backup to restore the sidebar UI state when a user has PPB mode on
+ // or has history cleared on browser close.
+diff --git a/browser/base/content/browser-main.js b/browser/base/content/browser-main.js
+index 1af1dd9d..54b091fd 100644
+--- a/browser/base/content/browser-main.js
++++ b/browser/base/content/browser-main.js
+@@ -16,6 +16,7 @@
+   }
+   Services.scriptloader.loadSubScript("chrome://browser/content/browser-pageActions.js", this);
+   Services.scriptloader.loadSubScript("chrome://browser/content/sidebar/browser-sidebar.js", this);
++  Services.scriptloader.loadSubScript("chrome://browser/content/browser-sol.js", this);
+   Services.scriptloader.loadSubScript("chrome://browser/content/browser-customtitlebar.js", this);
+   Services.scriptloader.loadSubScript("chrome://browser/content/browser-unified-extensions.js", this);
+   Services.scriptloader.loadSubScript("chrome://browser/content/tabbrowser/drag-and-drop.js", this);
+diff --git a/browser/base/content/browser-siteIdentity.js b/browser/base/content/browser-siteIdentity.js
+index 3c6bba9a..e9e77bf3 100644
+--- a/browser/base/content/browser-siteIdentity.js
++++ b/browser/base/content/browser-siteIdentity.js
+@@ -859,8 +859,9 @@ var gIdentityHandler = {
+     if (this._isSecureInternalUI) {
+       // This is a secure internal Firefox page.
+       this._identityBox.className = "chromeUI";
+-      let brandBundle = document.getElementById("bundle_brand");
+-      icon_label = brandBundle.getString("brandShorterName");
++      // Sol: the application name comes from the build, so a Firefox language
++      // pack cannot replace it with "Firefox" (brand.properties).
++      icon_label = Services.appinfo.name;
+     } else if (this._pageExtensionPolicy) {
+       // This is a WebExtension page.
+       this._identityBox.className = "extensionPage";
+diff --git a/browser/base/content/browser-sol.js b/browser/base/content/browser-sol.js
+new file mode 100644
+index 00000000..21d1fe1c
+--- /dev/null
++++ b/browser/base/content/browser-sol.js
+@@ -0,0 +1,207 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++// Sol shell behaviour that CSS cannot do:
++// - sets --sol-space-color from the sol.ui.space.color pref,
++// - chooses the variant of the Sol icon (sol-icon-variant) by contrast with
++//   the window background and fades between the variants,
++// - measures the sidebar and the buttons in front of the address bar so that
++//   the address bar is centered over the web content (--sol-sidebar-width,
++//   --sol-left-items-width).
++
++"use strict";
++
++// Colours and the rule for the icon variant. The mix must match
++// --sol-chrome-bg in sol-shell.css (24% Space colour over the theme base).
++var SolColors = {
++  TINT: 0.24,
++  BASE: { light: [0xfb, 0xf7, 0xf2], dark: [0x17, 0x13, 0x10] },
++  // The tile colour of the two icon variants.
++  TILE: { a: [0xff, 0x8a, 0x3d], b: [0x17, 0x13, 0x10] },
++  MIN_CONTRAST: 3,
++
++  parseHex(aHex) {
++    let match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(aHex || "");
++    return match ? match.slice(1).map(h => parseInt(h, 16)) : null;
++  },
++
++  mix(aSpace, aBase) {
++    return aSpace.map((c, i) =>
++      Math.round(c * this.TINT + aBase[i] * (1 - this.TINT))
++    );
++  },
++
++  // Relative luminance, WCAG 2.
++  luminance(aRgb) {
++    let [r, g, b] = aRgb.map(c => {
++      let s = c / 255;
++      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
++    });
++    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
++  },
++
++  contrast(aA, aB) {
++    let la = this.luminance(aA);
++    let lb = this.luminance(aB);
++    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
++  },
++
++  // Returns { variant: "a" | "b", contrast, outline }. The variant whose
++  // tile has more contrast with the window background wins; with equal
++  // contrast a is used on dark and b on light. outline is true when even the
++  // better one is under 3:1.
++  chooseVariant(aSpaceHex, aIsDark) {
++    let space = this.parseHex(aSpaceHex);
++    let base = this.BASE[aIsDark ? "dark" : "light"];
++    let background = space ? this.mix(space, base) : base;
++    let a = this.contrast(this.TILE.a, background);
++    let b = this.contrast(this.TILE.b, background);
++    let variant;
++    if (Math.abs(a - b) < 0.05) {
++      variant = aIsDark ? "a" : "b";
++    } else {
++      variant = a > b ? "a" : "b";
++    }
++    let best = Math.max(a, b);
++    return { variant, contrast: best, outline: best < this.MIN_CONTRAST };
++  },
++};
++
++var gSolShell = {
++  kSpacePref: "sol.ui.space.color",
++  kDefaultSpaceColor: "#2F6F4E",
++  kFadeMs: 100,
++  _switchToken: 0,
++
++  init() {
++    this._root = document.documentElement;
++    this._scheme = window.matchMedia("(prefers-color-scheme: dark)");
++    this._onSchemeChange = () => this._updateIconVariant();
++    this._scheme.addEventListener("change", this._onSchemeChange);
++    Services.prefs.addObserver(this.kSpacePref, this);
++    Services.obs.addObserver(this, "lightweight-theme-styling-update");
++
++    this._applySpaceColor();
++    this._startMeasuring();
++    window.addEventListener("unload", () => this.uninit(), { once: true });
++  },
++
++  uninit() {
++    Services.prefs.removeObserver(this.kSpacePref, this);
++    Services.obs.removeObserver(this, "lightweight-theme-styling-update");
++    this._scheme.removeEventListener("change", this._onSchemeChange);
++    this._resizeObserver?.disconnect();
++  },
++
++  observe(aSubject, aTopic, aData) {
++    if (aTopic == "nsPref:changed" && aData == this.kSpacePref) {
++      this._applySpaceColor();
++    } else if (aTopic == "lightweight-theme-styling-update") {
++      this._updateIconVariant();
++    }
++  },
++
++  get spaceColor() {
++    let value = Services.prefs.getStringPref(this.kSpacePref, "");
++    return SolColors.parseHex(value) ? value : this.kDefaultSpaceColor;
++  },
++
++  _applySpaceColor() {
++    this._root.style.setProperty("--sol-space-color", this.spaceColor);
++    this._updateIconVariant();
++  },
++
++  _updateIconVariant() {
++    let choice = SolColors.chooseVariant(this.spaceColor, this._scheme.matches);
++    this._root.toggleAttribute("sol-icon-outline", choice.outline);
++    this._setIconVariant(choice.variant);
++  },
++
++  // Fades the icon out, switches the variant and fades it in (2 x 100 ms).
++  async _setIconVariant(aVariant) {
++    if (this._root.getAttribute("sol-icon-variant") == aVariant) {
++      return;
++    }
++    let token = ++this._switchToken;
++    let icon = document.querySelector("#PanelUI-menu-button > .toolbarbutton-icon");
++    let reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
++    if (!icon || reduced || !this._root.hasAttribute("sol-icon-variant")) {
++      this._root.setAttribute("sol-icon-variant", aVariant);
++      return;
++    }
++    let fadeOut = icon.animate([{ opacity: 1 }, { opacity: 0 }], {
++      duration: this.kFadeMs,
++      easing: "ease-out",
++      fill: "forwards",
++    });
++    try {
++      await fadeOut.finished;
++    } catch (e) {
++      // Cancelled by a newer switch.
++    }
++    if (token != this._switchToken) {
++      fadeOut.cancel();
++      return;
++    }
++    this._root.setAttribute("sol-icon-variant", aVariant);
++    fadeOut.cancel();
++    icon.animate([{ opacity: 0 }, { opacity: 1 }], {
++      duration: this.kFadeMs,
++      easing: "ease-in",
++    });
++  },
++
++  _startMeasuring() {
++    this._resizeObserver = new ResizeObserver(() => this._measure());
++    for (let id of [
++      "sidebar-container",
++      "nav-bar",
++      "PanelUI-button",
++      "sidebar-button",
++      "back-button",
++      "forward-button",
++      "stop-reload-button",
++    ]) {
++      let node = document.getElementById(id);
++      if (node) {
++        this._resizeObserver.observe(node);
++      }
++    }
++    // Items moved in Customize change the buttons in front of the address bar.
++    gNavToolbox.addEventListener("aftercustomization", () => this._measure());
++    this._measure();
++  },
++
++  _measure() {
++    let sidebar = document.getElementById("sidebar-container");
++    let sidebarWidth =
++      sidebar && !sidebar.hidden
++        ? Math.round(sidebar.getBoundingClientRect().width)
++        : 0;
++    let left = 0;
++    for (let id of [
++      "PanelUI-button",
++      "sidebar-button",
++      "back-button",
++      "forward-button",
++      "stop-reload-button",
++    ]) {
++      let node = document.getElementById(id);
++      if (node && !node.hidden) {
++        left += node.getBoundingClientRect().width;
++      }
++    }
++    // Only write when something changed, so that the observer settles.
++    this._setVar("--sol-sidebar-width", `${sidebarWidth}px`);
++    this._setVar("--sol-left-items-width", `${Math.round(left)}px`);
++  },
++
++  _setVar(aName, aValue) {
++    if (this._root.style.getPropertyValue(aName) != aValue) {
++      this._root.style.setProperty(aName, aValue);
++    }
++  },
++};
++
++window.addEventListener("load", () => gSolShell.init(), { once: true });
+diff --git a/browser/base/jar.mn b/browser/base/jar.mn
+index 416391b3..43a37ba0 100644
+--- a/browser/base/jar.mn
++++ b/browser/base/jar.mn
+@@ -49,6 +49,7 @@ browser.jar:
+         content/browser/browser-main.js                     (content/browser-main.js)
+         content/browser/browser-menubar.js                  (content/browser-menubar.js)
+         content/browser/browser-pageActions.js              (content/browser-pageActions.js)
++        content/browser/browser-sol.js                      (content/browser-sol.js)
+         content/browser/browser-pagestyle.js                (content/browser-pagestyle.js)
+         content/browser/browser-places.js                   (content/browser-places.js)
+         content/browser/browser-profiles.js                 (content/browser-profiles.js)
+diff --git a/browser/components/customizableui/CustomizableUI.sys.mjs b/browser/components/customizableui/CustomizableUI.sys.mjs
+index 400f8b1b..3a7341db 100644
+--- a/browser/components/customizableui/CustomizableUI.sys.mjs
++++ b/browser/components/customizableui/CustomizableUI.sys.mjs
+@@ -353,15 +353,18 @@ var CustomizableUIInternal = {
+     );
+ 
+     // Sol: the Sol menu button is placed before this list (see
+-    // navigator-toolbox.inc.xhtml). The address bar fills the free space, the
+-    // navigation buttons follow it and nothing else is placed by default.
+-    // The downloads button is hidden until the first download.
++    // navigator-toolbox.inc.xhtml). Left to right: sidebar button, back,
++    // forward, reload, the address bar and the extensions button (which the
++    // toolbar always adds at the end). Nothing else is placed by default; the
++    // downloads button is hidden until the first download. The same list is
++    // used with vertical tabs, which otherwise places Sol View and the tab
++    // list button here.
+     let navbarPlacements = [
+       lazy.sidebarRevampEnabled ? "sidebar-button" : null,
+-      "urlbar-container",
+       "back-button",
+       "forward-button",
+       "stop-reload-button",
++      "urlbar-container",
+       "downloads-button",
+       AppConstants.MOZ_DEV_EDITION ? "developer-button" : null,
+       lazy.resetPBMToolbarButtonEnabled ? "reset-pbm-toolbar-button" : null,
+@@ -373,10 +376,7 @@ var CustomizableUIInternal = {
+         type: CustomizableUI.TYPE_TOOLBAR,
+         overflowable: true,
+         defaultPlacements: navbarPlacements,
+-        verticalTabsDefaultPlacements: [
+-          "firefox-view-button",
+-          "alltabs-button",
+-        ],
++        verticalTabsDefaultPlacements: [...navbarPlacements],
+         defaultCollapsed: false,
+       },
+       true
+diff --git a/browser/components/sidebar/sidebar-main.css b/browser/components/sidebar/sidebar-main.css
+index a8369dde..3709b76f 100644
+--- a/browser/components/sidebar/sidebar-main.css
++++ b/browser/components/sidebar/sidebar-main.css
+@@ -185,3 +185,12 @@
+ .bottom-actions {
+   align-self: end;
+ }
++
++/* Sol: the sidebar only holds the tab strip. The tool and extension buttons
++ * at the bottom are hidden (History and Bookmarks stay on Ctrl+H, Ctrl+B). */
++@media -moz-pref("sol.ui.minimalSidebar") {
++  .buttons-wrapper,
++  #sidebar-tools-and-extensions-splitter {
++    display: none;
++  }
++}
+diff --git a/browser/themes/shared/browser-shared.css b/browser/themes/shared/browser-shared.css
+index f737f137..9712bc96 100644
+--- a/browser/themes/shared/browser-shared.css
++++ b/browser/themes/shared/browser-shared.css
+@@ -24,6 +24,7 @@
+ @import url("chrome://browser/skin/urlbar-searchbar.css");
+ @import url("chrome://browser/skin/sol-tokens.css");
+ @import url("chrome://browser/skin/sol-menu.css");
++@import url("chrome://browser/skin/sol-shell.css");
+ @import url("chrome://browser/skin/identity-block/identity-block.css");
+ @import url("chrome://browser/skin/notification-icons.css");
+ @import url("chrome://browser/skin/addon-notification.css");
+diff --git a/browser/themes/shared/icons/sol-grain.svg b/browser/themes/shared/icons/sol-grain.svg
+new file mode 100644
+index 00000000..98723c29
+--- /dev/null
++++ b/browser/themes/shared/icons/sol-grain.svg
+@@ -0,0 +1,10 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160">
++  <filter id="g" x="0" y="0" width="100%" height="100%">
++    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch"/>
++    <feColorMatrix type="saturate" values="0"/>
++  </filter>
++  <rect width="160" height="160" filter="url(#g)" opacity="0.07"/>
++</svg>
+diff --git a/browser/themes/shared/icons/sol-menu-a.svg b/browser/themes/shared/icons/sol-menu-a.svg
+new file mode 100644
+index 00000000..f235f439
+--- /dev/null
++++ b/browser/themes/shared/icons/sol-menu-a.svg
+@@ -0,0 +1,9 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
++  <rect width="24" height="24" rx="6" fill="#FF8A3D"/>
++  <path d="M18.11 10.92A6.2 6.2 0 1 1 13.08 5.89" fill="none" stroke="#171310" stroke-width="2.2" stroke-linecap="round"/>
++  <circle cx="16.38" cy="7.62" r="1.4" fill="#171310"/>
++  <circle cx="12" cy="12" r="2.6" fill="#F5F7FA"/>
++</svg>
+diff --git a/browser/themes/shared/icons/sol-menu-b.svg b/browser/themes/shared/icons/sol-menu-b.svg
+new file mode 100644
+index 00000000..56958f00
+--- /dev/null
++++ b/browser/themes/shared/icons/sol-menu-b.svg
+@@ -0,0 +1,9 @@
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
++  <rect width="24" height="24" rx="6" fill="#171310"/>
++  <path d="M18.11 10.92A6.2 6.2 0 1 1 13.08 5.89" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round"/>
++  <circle cx="16.38" cy="7.62" r="1.4" fill="#FF8A3D"/>
++  <circle cx="12" cy="12" r="2.6" fill="#F5F7FA"/>
++</svg>
+diff --git a/browser/themes/shared/icons/sol-menu.svg b/browser/themes/shared/icons/sol-menu.svg
+deleted file mode 100644
+index 427761b8..00000000
+--- a/browser/themes/shared/icons/sol-menu.svg
++++ /dev/null
+@@ -1,8 +0,0 @@
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="context-fill" fill-opacity="context-fill-opacity">
+-  <path d="M12.92 7.13A5 5 0 1 1 8.87 3.08" fill="none" stroke="context-stroke" stroke-width="2" stroke-linecap="round"/>
+-  <circle cx="8" cy="8" r="2"/>
+-  <circle cx="11.54" cy="4.46" r="1.2"/>
+-</svg>
+diff --git a/browser/themes/shared/jar.inc.mn b/browser/themes/shared/jar.inc.mn
+index b54a9a4c..ab519de3 100644
+--- a/browser/themes/shared/jar.inc.mn
++++ b/browser/themes/shared/jar.inc.mn
+@@ -233,11 +233,14 @@
+   skin/classic/browser/mail.svg                       (../shared/icons/mail.svg)
+   skin/classic/browser/menu.svg                       (../shared/icons/menu.svg)
+   skin/classic/browser/menu-badged.svg                (../shared/icons/menu-badged.svg)
+-  skin/classic/browser/sol-menu.svg                   (../shared/icons/sol-menu.svg)
++  skin/classic/browser/sol-menu-a.svg                 (../shared/icons/sol-menu-a.svg)
++  skin/classic/browser/sol-menu-b.svg                 (../shared/icons/sol-menu-b.svg)
++  skin/classic/browser/sol-grain.svg                  (../shared/icons/sol-grain.svg)
+   skin/classic/browser/sol-back.svg                   (../shared/icons/sol-back.svg)
+   skin/classic/browser/sol-forward.svg                (../shared/icons/sol-forward.svg)
+   skin/classic/browser/sol-tokens.css                 (../shared/sol-tokens.css)
+   skin/classic/browser/sol-menu.css                   (../shared/sol-menu.css)
++  skin/classic/browser/sol-shell.css                  (../shared/sol-shell.css)
+   skin/classic/browser/new-tab.svg                    (../shared/icons/new-tab.svg)
+   skin/classic/browser/notification-fill-12.svg       (../shared/icons/notification-fill-12.svg)
+   skin/classic/browser/open.svg                       (../shared/icons/open.svg)
+diff --git a/browser/themes/shared/sol-shell.css b/browser/themes/shared/sol-shell.css
+new file mode 100644
+index 00000000..da5526fe
+--- /dev/null
++++ b/browser/themes/shared/sol-shell.css
+@@ -0,0 +1,101 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/* Sol shell: window tinted by the Space colour, sidebar and toolbar on it, the
++ * web content as an inset rounded card. Needs sidebar.revamp and
++ * sidebar.verticalTabs (set by default in Sol). Shape and timing come from
++ * sol-tokens.css. */
++
++:root {
++  /* Set by gSolShell from the sol.ui.space.color pref. */
++  --sol-space-color: #2F6F4E;
++  /* 24% of the Space colour over the theme base. gSolShell uses the same
++   * numbers to choose the Sol icon variant, keep them in sync. */
++  --sol-chrome-bg: color-mix(in srgb, var(--sol-space-color) 24%, light-dark(#FBF7F2, #171310));
++  --sol-gap: 8px;
++  --sol-urlbar-width: 640px;
++  /* Set by gSolShell. */
++  --sol-sidebar-width: 260px;
++  --sol-left-items-width: 0px;
++}
++
++@media -moz-pref("sidebar.revamp") and -moz-pref("sidebar.verticalTabs") {
++  /* The window background is the Space tint; toolbar and sidebar are
++   * transparent on it. */
++  #navigator-toolbox,
++  #browser {
++    background-color: var(--sol-chrome-bg);
++    background-image: none;
++    border-block: none;
++    transition: background-color var(--sol-motion-base) var(--sol-ease);
++
++    @media -moz-pref("sol.ui.grain") {
++      background-image: url("chrome://browser/skin/sol-grain.svg");
++      background-size: 160px 160px;
++    }
++  }
++
++  :root #nav-bar,
++  :root #TabsToolbar,
++  :root #sidebar-container {
++    background: transparent !important;
++    box-shadow: none !important;
++    border: none !important;
++  }
++
++  /* Top row. The items in front of the address bar sit over the sidebar; the
++   * address bar and the extensions button are centered over the web card. */
++  #nav-bar {
++    padding-block: var(--sol-gap) calc(var(--sol-gap) / 2);
++    padding-inline-end: var(--sol-gap);
++  }
++
++  /* Pushes the address bar so that it is centered over the web card: the
++   * space in front of it is as wide as the sidebar. */
++  #stop-reload-button {
++    margin-inline-end: max(0px, calc(var(--sol-sidebar-width) - var(--sol-left-items-width)));
++  }
++
++  #urlbar-container {
++    flex: 0 1 var(--sol-urlbar-width) !important;
++    min-width: 0;
++    margin-inline-start: auto;
++  }
++
++  #unified-extensions-button {
++    margin-inline-end: auto;
++  }
++
++  /* The bookmark star is not a toolbar item, so it cannot be offered in
++   * Customize. Bookmarks stay available with Ctrl+D and the menu. */
++  #star-button-box {
++    display: none !important;
++  }
++
++  /* Web content card. */
++  :root:not([inDOMFullscreen]) #tabbrowser-tabbox {
++    margin-inline-end: var(--sol-gap);
++    margin-block-end: var(--sol-gap);
++  }
++
++  :root:not([inDOMFullscreen]) #tabbrowser-tabbox #tabbrowser-tabpanels {
++    border-radius: var(--sol-radius-large) !important;
++    overflow: clip;
++    outline: none;
++    box-shadow: var(--sol-shadow-1);
++  }
++
++  /* Page dialogs must follow the same corners. */
++  :root:not([inDOMFullscreen]) #tabbrowser-tabbox .dialogOverlay[topmost="true"] {
++    border-radius: var(--sol-radius-large) !important;
++  }
++}
++
++/* Sol icon with too little contrast to the window background in both
++ * variants (set by gSolShell): outline the tile. */
++:root[sol-icon-outline] #PanelUI-menu-button > .toolbarbutton-icon {
++  outline: 1px solid color-mix(in srgb, currentColor 45%, transparent);
++  outline-offset: 0;
++  border-radius: 5px;
++}
+diff --git a/browser/themes/shared/toolbarbutton-icons.css b/browser/themes/shared/toolbarbutton-icons.css
+index 5e3c5425..d5cca9be 100644
+--- a/browser/themes/shared/toolbarbutton-icons.css
++++ b/browser/themes/shared/toolbarbutton-icons.css
+@@ -30,11 +30,10 @@
+   list-style-image: url("chrome://browser/skin/sol-forward.svg");
+ }
+ 
+-/* Sol icons are drawn with a stroke (and the menu mark also with a fill), so
+- * they read both from the toolbar icon colour. */
++/* Sol navigation icons are drawn with a stroke, so they read it from the
++ * toolbar icon colour. */
+ #back-button,
+-#forward-button,
+-#PanelUI-menu-button {
++#forward-button {
+   -moz-context-properties: fill, stroke, fill-opacity;
+   stroke: var(--toolbarbutton-icon-fill);
+ }
+@@ -150,8 +149,15 @@
+   list-style-image: url("chrome://global/skin/icons/settings.svg");
+ }
+ 
++/* The Sol mark has fixed colours in two variants (a: orange tile, b: black
++ * tile). gSolShell picks the one with more contrast to the window background
++ * and sets sol-icon-variant on the root element. */
+ #PanelUI-menu-button {
+-  list-style-image: url("chrome://browser/skin/sol-menu.svg");
++  list-style-image: url("chrome://browser/skin/sol-menu-a.svg");
++}
++
++:root[sol-icon-variant="b"] #PanelUI-menu-button {
++  list-style-image: url("chrome://browser/skin/sol-menu-b.svg");
+ }
+ 
+ #PanelUI-menu-button[badge-status="update-available"],
+@@ -164,7 +170,11 @@
+ #PanelUI-menu-button[badge-status="fxa-needs-authentication"] {
+   /* The Sol mark has an open gap in its top-right where the badge is drawn,
+    * so it needs no separate badged variant. */
+-  list-style-image: url("chrome://browser/skin/sol-menu.svg");
++  list-style-image: url("chrome://browser/skin/sol-menu-a.svg");
++
++  :root[sol-icon-variant="b"] & {
++    list-style-image: url("chrome://browser/skin/sol-menu-b.svg");
++  }
+ }
+ 
+ #cut-button {
+-- 
+2.43.0
+

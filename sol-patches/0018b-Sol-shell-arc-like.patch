@@ -1,0 +1,245 @@
+From 30bf9ffceb39d99ebccdf018389d46daec232f14 Mon Sep 17 00:00:00 2001
+From: Sol dev <sol@localhost>
+Date: Thu, 3 Dec 2026 09:56:38 +0000
+Subject: [PATCH] Sol shell look: Arc-inspired gradient sidebar, tiles, rounded
+ tabs, pill
+
+Moves the Sol shell closer to a sidebar-first look (own design, inspired by
+the layout of sidebar-first browsers).
+
+- The window background is a gradient of the Space colour on the root element
+  (--sol-bg-top 36%, --sol-bg-bottom 22% of an optional second colour,
+  sol.ui.space.color2). Toolbox, browser, toolbar and sidebar are transparent
+  on it, so there is no seam. The two colours are registered properties, so
+  a change of the Space colour fades (250 ms). Grain is laid over the
+  gradient (sol.ui.grain).
+- Tabs: rounded rows, soft hover (10%) and selected (16%) fill, no selected
+  shadow. The tab variables are in a CSS layer, so unlayered values win.
+- Pinned tabs form three columns of rounded tiles (12% fill).
+- The address bar is a frameless pill; focused and open states are untouched.
+- The Sol icon variant is chosen against the top colour of the gradient
+  (tint 36%, same number in browser-sol.js).
+
+Not in this patch: moving the address bar into the sidebar (needs the
+Command Bar and a test build for the window controls), Space switcher,
+Space header, sidebar collapse animation.
+---
+ browser/app/profile/firefox.js      |  2 +
+ browser/base/content/browser-sol.js | 20 ++++++-
+ browser/themes/shared/sol-shell.css | 92 ++++++++++++++++++++++++-----
+ 3 files changed, 96 insertions(+), 18 deletions(-)
+
+diff --git a/browser/app/profile/firefox.js b/browser/app/profile/firefox.js
+index 21cdb23e..a0d0f717 100644
+--- a/browser/app/profile/firefox.js
++++ b/browser/app/profile/firefox.js
+@@ -2219,6 +2219,8 @@ pref("sidebar.visibility", "always-show");
+ // window background on or off. sol.ui.minimalSidebar hides the tool buttons
+ // at the bottom of the sidebar.
+ pref("sol.ui.space.color", "#2F6F4E");
++// Optional second colour of the window gradient (empty: same as the first).
++pref("sol.ui.space.color2", "");
+ pref("sol.ui.grain", true);
+ pref("sol.ui.minimalSidebar", true);
+ // Sidebar UI state is stored per-window via session restore. Use this pref
+diff --git a/browser/base/content/browser-sol.js b/browser/base/content/browser-sol.js
+index 21d1fe1c..a25d95a8 100644
+--- a/browser/base/content/browser-sol.js
++++ b/browser/base/content/browser-sol.js
+@@ -13,9 +13,10 @@
+ "use strict";
+ 
+ // Colours and the rule for the icon variant. The mix must match
+-// --sol-chrome-bg in sol-shell.css (24% Space colour over the theme base).
++// --sol-bg-top in sol-shell.css (36% Space colour over the theme base); the
++// icon sits at the top of the window gradient.
+ var SolColors = {
+-  TINT: 0.24,
++  TINT: 0.36,
+   BASE: { light: [0xfb, 0xf7, 0xf2], dark: [0x17, 0x13, 0x10] },
+   // The tile colour of the two icon variants.
+   TILE: { a: [0xff, 0x8a, 0x3d], b: [0x17, 0x13, 0x10] },
+@@ -70,6 +71,7 @@ var SolColors = {
+ 
+ var gSolShell = {
+   kSpacePref: "sol.ui.space.color",
++  kSpacePref2: "sol.ui.space.color2",
+   kDefaultSpaceColor: "#2F6F4E",
+   kFadeMs: 100,
+   _switchToken: 0,
+@@ -80,6 +82,7 @@ var gSolShell = {
+     this._onSchemeChange = () => this._updateIconVariant();
+     this._scheme.addEventListener("change", this._onSchemeChange);
+     Services.prefs.addObserver(this.kSpacePref, this);
++    Services.prefs.addObserver(this.kSpacePref2, this);
+     Services.obs.addObserver(this, "lightweight-theme-styling-update");
+ 
+     this._applySpaceColor();
+@@ -89,13 +92,17 @@ var gSolShell = {
+ 
+   uninit() {
+     Services.prefs.removeObserver(this.kSpacePref, this);
++    Services.prefs.removeObserver(this.kSpacePref2, this);
+     Services.obs.removeObserver(this, "lightweight-theme-styling-update");
+     this._scheme.removeEventListener("change", this._onSchemeChange);
+     this._resizeObserver?.disconnect();
+   },
+ 
+   observe(aSubject, aTopic, aData) {
+-    if (aTopic == "nsPref:changed" && aData == this.kSpacePref) {
++    if (
++      aTopic == "nsPref:changed" &&
++      (aData == this.kSpacePref || aData == this.kSpacePref2)
++    ) {
+       this._applySpaceColor();
+     } else if (aTopic == "lightweight-theme-styling-update") {
+       this._updateIconVariant();
+@@ -109,6 +116,13 @@ var gSolShell = {
+ 
+   _applySpaceColor() {
+     this._root.style.setProperty("--sol-space-color", this.spaceColor);
++    // The second colour of the gradient; empty means "same as the first".
++    let second = Services.prefs.getStringPref(this.kSpacePref2, "");
++    if (SolColors.parseHex(second)) {
++      this._root.style.setProperty("--sol-space-color2", second);
++    } else {
++      this._root.style.removeProperty("--sol-space-color2");
++    }
+     this._updateIconVariant();
+   },
+ 
+diff --git a/browser/themes/shared/sol-shell.css b/browser/themes/shared/sol-shell.css
+index da5526fe..56077028 100644
+--- a/browser/themes/shared/sol-shell.css
++++ b/browser/themes/shared/sol-shell.css
+@@ -7,35 +7,62 @@
+  * sidebar.verticalTabs (set by default in Sol). Shape and timing come from
+  * sol-tokens.css. */
+ 
++/* The two colours of the window gradient are registered so that a change of
++ * the Space colour fades instead of jumping. */
++@property --sol-bg-top {
++  syntax: "<color>";
++  inherits: true;
++  initial-value: #2d3a33;
++}
++
++@property --sol-bg-bottom {
++  syntax: "<color>";
++  inherits: true;
++  initial-value: #17201b;
++}
++
+ :root {
+-  /* Set by gSolShell from the sol.ui.space.color pref. */
++  /* Set by gSolShell from the sol.ui.space.color pref (and space.color2, when
++   * it is set; without it the same colour is used for the bottom). */
+   --sol-space-color: #2F6F4E;
+-  /* 24% of the Space colour over the theme base. gSolShell uses the same
+-   * numbers to choose the Sol icon variant, keep them in sync. */
+-  --sol-chrome-bg: color-mix(in srgb, var(--sol-space-color) 24%, light-dark(#FBF7F2, #171310));
++  --sol-space-color2: var(--sol-space-color);
++  /* Top: 36% of the Space colour over the theme base. gSolShell uses the same
++   * number to choose the Sol icon variant (the icon sits at the top), keep
++   * them in sync. Bottom: 22% of the second colour over a deeper base. */
++  --sol-bg-top: color-mix(in srgb, var(--sol-space-color) 36%, light-dark(#FBF7F2, #171310));
++  --sol-bg-bottom: color-mix(in srgb, var(--sol-space-color2) 22%, light-dark(#EFE7DC, #0E0B09));
+   --sol-gap: 8px;
+   --sol-urlbar-width: 640px;
+   /* Set by gSolShell. */
+   --sol-sidebar-width: 260px;
+   --sol-left-items-width: 0px;
++
++  transition:
++    --sol-bg-top var(--sol-motion-slow) var(--sol-ease),
++    --sol-bg-bottom var(--sol-motion-slow) var(--sol-ease);
+ }
+ 
+ @media -moz-pref("sidebar.revamp") and -moz-pref("sidebar.verticalTabs") {
+-  /* The window background is the Space tint; toolbar and sidebar are
+-   * transparent on it. */
+-  #navigator-toolbox,
+-  #browser {
+-    background-color: var(--sol-chrome-bg);
+-    background-image: none;
+-    border-block: none;
+-    transition: background-color var(--sol-motion-base) var(--sol-ease);
++  /* The window background is a gradient of the Space colour on the root
++   * element; toolbox, browser, toolbar and sidebar are transparent on it. */
++  :root {
++    background-color: var(--sol-bg-top);
++    background-image: linear-gradient(165deg, var(--sol-bg-top), var(--sol-bg-bottom));
+ 
+     @media -moz-pref("sol.ui.grain") {
+-      background-image: url("chrome://browser/skin/sol-grain.svg");
+-      background-size: 160px 160px;
++      background-image:
++        url("chrome://browser/skin/sol-grain.svg"),
++        linear-gradient(165deg, var(--sol-bg-top), var(--sol-bg-bottom));
++      background-size: 160px 160px, auto;
+     }
+   }
+ 
++  #navigator-toolbox,
++  #browser {
++    background: transparent !important;
++    border-block: none !important;
++  }
++
+   :root #nav-bar,
+   :root #TabsToolbar,
+   :root #sidebar-container {
+@@ -47,7 +74,7 @@
+   /* Top row. The items in front of the address bar sit over the sidebar; the
+    * address bar and the extensions button are centered over the web card. */
+   #nav-bar {
+-    padding-block: var(--sol-gap) calc(var(--sol-gap) / 2);
++    padding-block: var(--sol-gap);
+     padding-inline-end: var(--sol-gap);
+   }
+ 
+@@ -86,6 +113,41 @@
+     box-shadow: var(--sol-shadow-1);
+   }
+ 
++  /* Tabs: rounded rows, soft hover and selection on the tint. The tab
++   * variables live in a layer, so these unlayered values win. */
++  :root {
++    --tab-border-radius: var(--sol-radius-medium);
++    --tab-background-color-hover: color-mix(in srgb, currentColor 10%, transparent);
++    --tab-background-color-selected: color-mix(in srgb, currentColor 16%, transparent);
++    --tab-selected-shadow: none;
++    --tab-selected-outline-color: transparent;
++    /* Three columns of pinned tiles in the expanded sidebar. */
++    --tab-pinned-min-width-expanded: calc((var(--sol-sidebar-width) - 48px) / 3 - 2px);
++  }
++
++  #pinned-tabs-container[orient="vertical"] {
++    --tab-border-radius: var(--sol-radius-large);
++  }
++
++  :root #pinned-tabs-container[orient="vertical"] .tabbrowser-tab:not(:hover) > .tab-stack > .tab-background:not([selected], [multiselected]) {
++    background-color: color-mix(in srgb, currentColor 12%, transparent);
++  }
++
++  .tab-background {
++    transition: background-color var(--sol-motion-fast) var(--sol-ease);
++  }
++
++  /* The address bar is a pill without a frame. */
++  :root {
++    --urlbar-border-radius: 999px;
++  }
++
++  #urlbar:not([focused], [open]) > #urlbar-background {
++    border: none;
++    box-shadow: none;
++    background-color: color-mix(in srgb, currentColor 10%, transparent);
++  }
++
+   /* Page dialogs must follow the same corners. */
+   :root:not([inDOMFullscreen]) #tabbrowser-tabbox .dialogOverlay[topmost="true"] {
+     border-radius: var(--sol-radius-large) !important;
+-- 
+2.43.0
+
